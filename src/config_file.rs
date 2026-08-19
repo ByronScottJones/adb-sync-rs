@@ -72,9 +72,9 @@ mod tests {
             [adb]
             backend = "auto"
             transport = "wifi"
-            address = "192.168.0.12:43743"
+            address = "192.0.2.10:43743"
             fallback-external = true
-            external-options = [["s", "192.168.0.12:43743"]]
+            external-options = [["s", "192.0.2.10:43743"]]
             encoding = "UTF-8"
             "#,
         )
@@ -82,11 +82,11 @@ mod tests {
 
         assert_eq!(config.adb.backend, Some(AdbBackendKind::Auto));
         assert_eq!(config.adb.transport, Some(AdbTransportKind::Wifi));
-        assert_eq!(config.adb.address.as_deref(), Some("192.168.0.12:43743"));
+        assert_eq!(config.adb.address.as_deref(), Some("192.0.2.10:43743"));
         assert_eq!(config.adb.fallback_external, Some(true));
         assert_eq!(
             config.adb.external_options,
-            vec![["s".to_owned(), "192.168.0.12:43743".to_owned()]]
+            vec![["s".to_owned(), "192.0.2.10:43743".to_owned()]]
         );
         assert_eq!(config.adb.encoding.as_deref(), Some("UTF-8"));
     }

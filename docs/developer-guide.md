@@ -132,7 +132,7 @@ Use a disposable path only:
 
 ```sh
 ADB=/path/to/adb
-SERIAL=192.168.0.12:43743
+SERIAL=DEVICE_IP:PORT
 REMOTE=/sdcard/Download/adbsync-rust-test
 LOCAL_SRC=/tmp/adbsync-rust-local-src
 LOCAL_PULL=/tmp/adbsync-rust-local-pull

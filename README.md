@@ -41,7 +41,7 @@ Use a specific ADB binary or device:
 ```sh
 cargo run -- \
   --adb-bin /path/to/adb \
-  --adb-option s 192.168.0.12:43743 \
+  --adb-option s DEVICE_IP:PORT \
   push ./src /sdcard/Download/adbsync-test
 ```
 
@@ -51,7 +51,7 @@ Use the native backend over Wi-Fi, with external `adb` fallback enabled:
 cargo run -- \
   --adb-backend auto \
   --adb-transport wifi \
-  --adb-address 192.168.0.12:43743 \
+  --adb-address DEVICE_IP:PORT \
   push ./src /sdcard/Download/adbsync-test
 ```
 

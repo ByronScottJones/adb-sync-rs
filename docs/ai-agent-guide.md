@@ -36,7 +36,7 @@ Use explicit ADB targeting when more than one transport exists:
 ```sh
 cargo run -- \
   --adb-bin /tmp/adbsync-platform-tools/platform-tools/adb \
-  --adb-option s 192.168.0.12:43743 \
+  --adb-option s DEVICE_IP:PORT \
   --dry-run \
   push /tmp/source/ /sdcard/Download/adbsync-rust-test
 ```
@@ -47,7 +47,7 @@ Native backend example:
 cargo run -- \
   --adb-backend auto \
   --adb-transport wifi \
-  --adb-address 192.168.0.12:43743 \
+  --adb-address DEVICE_IP:PORT \
   --dry-run \
   push /tmp/source/ /sdcard/Download/adbsync-rust-test
 ```
@@ -56,7 +56,7 @@ cargo run -- \
 
 A prior live test used:
 
-- Wireless ADB endpoint: `192.168.0.12:43743`
+- Wireless ADB endpoint: `DEVICE_IP:PORT`
 - Device model: `SM_S938U1`
 - Disposable remote path: `/sdcard/Download/adbsync-rust-test`
 - Disposable local paths:

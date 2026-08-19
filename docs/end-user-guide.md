@@ -97,9 +97,9 @@ Example:
 [adb]
 backend = "auto"
 transport = "wifi"
-address = "192.168.0.12:43743"
+address = "DEVICE_IP:PORT"
 fallback-external = true
-external-options = [["s", "192.168.0.12:43743"]]
+external-options = [["s", "DEVICE_IP:PORT"]]
 encoding = "UTF-8"
 ```
 
@@ -142,7 +142,7 @@ Target a wireless debugging device:
 
 ```sh
 adbsync \
-  --adb-option s 192.168.0.12:43743 \
+  --adb-option s DEVICE_IP:PORT \
   push ./TestFiles /sdcard/Download/TestFiles
 ```
 
@@ -153,8 +153,8 @@ connection fails:
 adbsync \
   --adb-backend auto \
   --adb-transport wifi \
-  --adb-address 192.168.0.12:43743 \
-  --adb-option s 192.168.0.12:43743 \
+  --adb-address DEVICE_IP:PORT \
+  --adb-option s DEVICE_IP:PORT \
   push ./TestFiles /sdcard/Download/TestFiles
 ```
 
