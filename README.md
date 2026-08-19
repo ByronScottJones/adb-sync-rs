@@ -30,6 +30,12 @@ Pull Android files to local storage:
 cargo run -- pull /sdcard/Download ./Download
 ```
 
+Back up accessible shared storage:
+
+```sh
+cargo run -- --skip-permission-denied pull /sdcard/ ~/AndroidBackup/sdcard
+```
+
 Use a specific ADB binary or device:
 
 ```sh

@@ -117,6 +117,20 @@ Pull downloads from Android:
 adbsync pull /sdcard/Download ./AndroidDownload
 ```
 
+Back up accessible shared storage:
+
+```sh
+adbsync \
+  --skip-permission-denied \
+  pull /sdcard/ ~/AndroidBackup/sdcard
+```
+
+This is the broadest practical backup scope for normal ADB access. Android
+usually does not expose app-private data, protected system paths, some
+scoped-storage content, or permission-gated files through a regular ADB shell.
+`adbsync` copies files it can read; it is not an app, settings, or full-device
+image backup tool.
+
 Delete stale destination files after previewing:
 
 ```sh
