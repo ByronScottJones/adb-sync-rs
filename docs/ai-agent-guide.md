@@ -16,7 +16,9 @@ destructive behavior over broad rewrites or performance work.
 - Keep the Python implementation as behavioral reference, but do not port its
   dynamic tree representation directly.
 - Keep planner behavior pure and unit-tested.
-- Do not add direct ADB protocol code unless explicitly requested.
+- Keep native ADB work behind `AdbBackend`; do not let device-specific behavior
+  leak into the sync planner. This feature branch explicitly adds native
+  `adb_client` support for USB and Wi-Fi.
 - Do not remove safety guards to make a test pass.
 
 ## Important Commands
@@ -34,7 +36,18 @@ Use explicit ADB targeting when more than one transport exists:
 ```sh
 cargo run -- \
   --adb-bin /tmp/adbsync-platform-tools/platform-tools/adb \
-  --adb-option s 192.168.0.12:43743 \
+  --adb-option s DEVICE_IP:PORT \
+  --dry-run \
+  push /tmp/source/ /sdcard/Download/adbsync-rust-test
+```
+
+Native backend example:
+
+```sh
+cargo run -- \
+  --adb-backend auto \
+  --adb-transport wifi \
+  --adb-address DEVICE_IP:PORT \
   --dry-run \
   push /tmp/source/ /sdcard/Download/adbsync-rust-test
 ```
@@ -43,7 +56,7 @@ cargo run -- \
 
 A prior live test used:
 
-- Wireless ADB endpoint: `192.168.0.12:43743`
+- Wireless ADB endpoint: `DEVICE_IP:PORT`
 - Device model: `SM_S938U1`
 - Disposable remote path: `/sdcard/Download/adbsync-rust-test`
 - Disposable local paths:
@@ -71,9 +84,11 @@ sync::tests::excludes_child_when_destination_directory_is_missing
 ## Where To Change Things
 
 - CLI flags or argument compatibility: `src/cli.rs`.
+- Config-file behavior: `src/config_file.rs`.
 - Sync decisions: `src/sync.rs`.
 - Tree representation: `src/tree.rs`.
-- ADB command execution: `src/adb/mod.rs`.
+- ADB command execution, native transport, and fallback behavior:
+  `src/adb/mod.rs`.
 - Android shell output parsing: `src/adb/parser.rs`.
 - Local filesystem behavior: `src/fs/local.rs`.
 - Android filesystem behavior: `src/fs/android.rs`.
@@ -90,6 +105,11 @@ versions vary, so parser failures should produce clear `AdbParse` errors.
 Manual device tests should verify:
 
 - Dry-run output is sane.
+- External `adb` still works as the default backend.
+- Native Wi-Fi works when `--adb-address` is supplied.
+- Native USB autodetect works when one authorized USB device is connected.
+- `--adb-backend auto` falls back to external `adb` when native connection
+  setup fails and fallback is enabled.
 - Real push writes only expected files.
 - Excluded files are absent.
 - Pull round-trips file contents.

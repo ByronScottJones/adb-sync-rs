@@ -1,9 +1,18 @@
 use crate::error::{Error, Result};
+use adb_client::ADBDeviceExt;
+use adb_client::tcp::ADBTcpDevice;
+use adb_client::usb::ADBUSBDevice;
+use clap::ValueEnum;
 use encoding_rs::Encoding;
 use regex::Regex;
+use serde::Deserialize;
 use std::env;
+use std::fs::File;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::str::FromStr;
+use std::sync::Arc;
 use std::sync::OnceLock;
 
 pub mod parser;
@@ -13,6 +22,37 @@ pub trait AdbBackend {
     fn shell_lines(&self, command: &[String]) -> Result<Vec<String>>;
     fn push(&self, local: &str, android: &str, show_progress: bool) -> Result<()>;
     fn pull(&self, android: &str, local: &str, show_progress: bool) -> Result<()>;
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, ValueEnum)]
+#[serde(rename_all = "kebab-case")]
+pub enum AdbBackendKind {
+    #[default]
+    External,
+    Native,
+    Auto,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, ValueEnum)]
+#[serde(rename_all = "kebab-case")]
+pub enum AdbTransportKind {
+    #[default]
+    Auto,
+    Usb,
+    Wifi,
+}
+
+#[derive(Clone, Debug)]
+pub struct AdbRuntimeConfig {
+    pub backend: AdbBackendKind,
+    pub transport: AdbTransportKind,
+    pub address: Option<String>,
+    pub private_key: Option<PathBuf>,
+    pub usb_vendor_id: Option<u16>,
+    pub usb_product_id: Option<u16>,
+    pub fallback_external: bool,
+    pub external_arguments: Option<Vec<String>>,
+    pub external_encoding: String,
 }
 
 #[derive(Clone, Debug)]
@@ -116,6 +156,257 @@ impl AdbBackend for ShellAdbBackend {
             })
         }
     }
+}
+
+#[derive(Clone, Debug)]
+pub struct NativeAdbBackend {
+    transport: AdbTransportKind,
+    address: Option<SocketAddr>,
+    private_key: Option<PathBuf>,
+    usb_vendor_id: Option<u16>,
+    usb_product_id: Option<u16>,
+}
+
+impl NativeAdbBackend {
+    pub fn new(config: &AdbRuntimeConfig) -> Result<Self> {
+        let address = config
+            .address
+            .as_deref()
+            .map(SocketAddr::from_str)
+            .transpose()
+            .map_err(|error| Error::AdbConfig(format!("invalid adb address: {error}")))?;
+        Ok(Self {
+            transport: config.transport,
+            address,
+            private_key: config.private_key.clone(),
+            usb_vendor_id: config.usb_vendor_id,
+            usb_product_id: config.usb_product_id,
+        })
+    }
+
+    fn open_device(&self) -> Result<Box<dyn ADBDeviceExt>> {
+        match self.transport {
+            AdbTransportKind::Wifi => self.open_wifi_device(),
+            AdbTransportKind::Usb => self.open_usb_device(),
+            AdbTransportKind::Auto => {
+                if self.address.is_some() {
+                    self.open_wifi_device()
+                } else {
+                    self.open_usb_device()
+                }
+            }
+        }
+    }
+
+    fn open_wifi_device(&self) -> Result<Box<dyn ADBDeviceExt>> {
+        let address = self.address.ok_or_else(|| {
+            Error::AdbConfig("wifi transport requires --adb-address or adb.address".to_owned())
+        })?;
+        match &self.private_key {
+            Some(path) => ADBTcpDevice::new_with_custom_private_key(address, path)
+                .map(ADBTcpDevice::boxed)
+                .map_err(native_error),
+            None => ADBTcpDevice::new(address)
+                .map(ADBTcpDevice::boxed)
+                .map_err(native_error),
+        }
+    }
+
+    fn open_usb_device(&self) -> Result<Box<dyn ADBDeviceExt>> {
+        match (self.usb_vendor_id, self.usb_product_id, &self.private_key) {
+            (Some(vendor_id), Some(product_id), Some(path)) => {
+                ADBUSBDevice::new_with_custom_private_key(vendor_id, product_id, path)
+                    .map(ADBUSBDevice::boxed)
+                    .map_err(native_error)
+            }
+            (Some(vendor_id), Some(product_id), None) => ADBUSBDevice::new(vendor_id, product_id)
+                .map(ADBUSBDevice::boxed)
+                .map_err(native_error),
+            (None, None, Some(path)) => {
+                ADBUSBDevice::autodetect_with_custom_private_key(path.clone())
+                    .map(ADBUSBDevice::boxed)
+                    .map_err(native_error)
+            }
+            (None, None, None) => ADBUSBDevice::autodetect()
+                .map(ADBUSBDevice::boxed)
+                .map_err(native_error),
+            _ => Err(Error::AdbConfig(
+                "USB vendor and product IDs must be supplied together".to_owned(),
+            )),
+        }
+    }
+}
+
+impl AdbBackend for NativeAdbBackend {
+    fn test_connection(&self) -> Result<()> {
+        self.shell_lines(&[":".to_owned()]).map(|_| ())
+    }
+
+    fn shell_lines(&self, command: &[String]) -> Result<Vec<String>> {
+        let mut device = self.open_device()?;
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let shell_command = shell_join(command);
+        device
+            .shell_command(&shell_command, Some(&mut stdout), Some(&mut stderr))
+            .map_err(native_error)?;
+        stdout.extend(stderr);
+        let text = String::from_utf8_lossy(&stdout);
+        Ok(text
+            .lines()
+            .map(|line| line.trim_end_matches('\r').to_owned())
+            .collect())
+    }
+
+    fn push(&self, local: &str, android: &str, show_progress: bool) -> Result<()> {
+        if show_progress {
+            tracing::debug!("native adb push does not expose progress output");
+        }
+        let mut device = self.open_device()?;
+        let mut input = File::open(local).map_err(|source| Error::local(local, source))?;
+        device.push(&mut input, &android).map_err(native_error)
+    }
+
+    fn pull(&self, android: &str, local: &str, show_progress: bool) -> Result<()> {
+        if show_progress {
+            tracing::debug!("native adb pull does not expose progress output");
+        }
+        let mut device = self.open_device()?;
+        let mut output = File::create(local).map_err(|source| Error::local(local, source))?;
+        device.pull(&android, &mut output).map_err(native_error)
+    }
+}
+
+pub struct FallbackAdbBackend {
+    primary: NativeAdbBackend,
+    fallback: ShellAdbBackend,
+    fallback_enabled: bool,
+}
+
+impl FallbackAdbBackend {
+    pub fn new(
+        primary: NativeAdbBackend,
+        fallback: ShellAdbBackend,
+        fallback_enabled: bool,
+    ) -> Self {
+        Self {
+            primary,
+            fallback,
+            fallback_enabled,
+        }
+    }
+
+    fn fallback<T>(
+        &self,
+        operation: &'static str,
+        result: Result<T>,
+        run: impl FnOnce(&ShellAdbBackend) -> Result<T>,
+    ) -> Result<T> {
+        match result {
+            Ok(value) => Ok(value),
+            Err(error) if self.fallback_enabled => {
+                tracing::warn!(
+                    "native adb {operation} failed, falling back to external adb: {error}"
+                );
+                run(&self.fallback)
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
+impl AdbBackend for FallbackAdbBackend {
+    fn test_connection(&self) -> Result<()> {
+        self.fallback(
+            "test connection",
+            self.primary.test_connection(),
+            |fallback| fallback.test_connection(),
+        )
+    }
+
+    fn shell_lines(&self, command: &[String]) -> Result<Vec<String>> {
+        self.fallback("shell", self.primary.shell_lines(command), |fallback| {
+            fallback.shell_lines(command)
+        })
+    }
+
+    fn push(&self, local: &str, android: &str, show_progress: bool) -> Result<()> {
+        self.fallback(
+            "push",
+            self.primary.push(local, android, show_progress),
+            |fallback| fallback.push(local, android, show_progress),
+        )
+    }
+
+    fn pull(&self, android: &str, local: &str, show_progress: bool) -> Result<()> {
+        self.fallback(
+            "pull",
+            self.primary.pull(android, local, show_progress),
+            |fallback| fallback.pull(android, local, show_progress),
+        )
+    }
+}
+
+pub fn build_adb_backend(config: &AdbRuntimeConfig) -> Result<Arc<dyn AdbBackend + Send + Sync>> {
+    match config.backend {
+        AdbBackendKind::External => {
+            let shell = shell_backend(config)?;
+            Ok(Arc::new(shell))
+        }
+        AdbBackendKind::Native => {
+            let native = NativeAdbBackend::new(config)?;
+            if config.fallback_external {
+                let shell = shell_backend(config)?;
+                Ok(Arc::new(FallbackAdbBackend::new(native, shell, true)))
+            } else {
+                Ok(Arc::new(native))
+            }
+        }
+        AdbBackendKind::Auto => {
+            let native = NativeAdbBackend::new(config)?;
+            if config.fallback_external {
+                let shell = shell_backend(config)?;
+                Ok(Arc::new(FallbackAdbBackend::new(native, shell, true)))
+            } else {
+                Ok(Arc::new(native))
+            }
+        }
+    }
+}
+
+fn shell_backend(config: &AdbRuntimeConfig) -> Result<ShellAdbBackend> {
+    let arguments = config
+        .external_arguments
+        .clone()
+        .ok_or(Error::AdbNotFound)?;
+    Ok(ShellAdbBackend::new(
+        arguments,
+        config.external_encoding.clone(),
+    ))
+}
+
+fn native_error(error: adb_client::RustADBError) -> Error {
+    Error::NativeAdb(error.to_string())
+}
+
+fn shell_join(command: &[String]) -> String {
+    command
+        .iter()
+        .map(|argument| shell_quote(argument))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn shell_quote(argument: &str) -> String {
+    if !argument.is_empty()
+        && argument
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "-_./:,@%+= ".contains(character))
+        && !argument.contains(' ')
+    {
+        return argument.to_owned();
+    }
+    format!("'{}'", argument.replace('\'', "'\\''"))
 }
 
 pub fn find_adb_executable() -> Result<PathBuf> {

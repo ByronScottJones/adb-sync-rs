@@ -16,6 +16,20 @@ pub enum Error {
     AdbParse(String),
     #[error("adb executable not found; set --adb-bin or ADB")]
     AdbNotFound,
+    #[error("invalid adb configuration: {0}")]
+    AdbConfig(String),
+    #[error("native adb backend failed: {0}")]
+    NativeAdb(String),
+    #[error("failed to read config {path:?}: {source}")]
+    ConfigRead {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("failed to parse config {path:?}: {source}")]
+    ConfigParse {
+        path: PathBuf,
+        source: toml::de::Error,
+    },
     #[error(
         "refusing to overwrite {destination_kind} {destination} with {source_kind} {source_path}; use --force if this is intended"
     )]

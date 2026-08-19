@@ -15,14 +15,17 @@ sync behavior unit-testable without a phone.
 ## Main Modules
 
 - `src/main.rs`: parse CLI, initialize logging, run sync.
-- `src/cli.rs`: `clap` definitions and conversion into `Config`.
+- `src/cli.rs`: `clap` definitions, config-file merge, and conversion into
+  `Config`.
+- `src/config_file.rs`: TOML config-file structures and discovery.
 - `src/sync.rs`: path normalization, exclude handling, tree diffing, and plan
   execution.
 - `src/tree.rs`: typed file/directory tree representation and tree logging.
 - `src/fs/mod.rs`: `FileSystem` trait and shared traversal behavior.
 - `src/fs/local.rs`: local filesystem adapter.
 - `src/fs/android.rs`: Android filesystem adapter using an `AdbBackend`.
-- `src/adb/mod.rs`: shell-backed ADB implementation and executable discovery.
+- `src/adb/mod.rs`: external and native ADB backends, fallback selection, and
+  executable discovery.
 - `src/adb/parser.rs`: Android `ls` output parser.
 - `src/error.rs`: user-facing error model.
 - `src/logging.rs`: tracing subscriber setup.
@@ -48,7 +51,7 @@ The planner returns a `Diff` with independent trees for:
 Destination-only content is not deleted by the planner directly. Execution only
 removes it when `--del` or `--delete-excluded` is enabled.
 
-## ADB Backend
+## ADB Backends
 
 `AdbBackend` is intentionally narrow:
 
@@ -57,9 +60,36 @@ removes it when `--del` or `--delete-excluded` is enabled.
 - `push`
 - `pull`
 
-The current implementation, `ShellAdbBackend`, shells out to `adb`. Future
-direct-protocol work should add another backend behind this trait rather than
-changing the planner.
+Implemented backends:
+
+- `ShellAdbBackend`: shells out to `adb shell`, `adb push`, and `adb pull`.
+- `NativeAdbBackend`: uses `adb_client` directly. Wi-Fi uses a `host:port`
+  socket address. USB either autodetects the first eligible device or connects
+  with explicit vendor/product IDs.
+- `FallbackAdbBackend`: tries native first and delegates to `ShellAdbBackend`
+  when fallback is enabled.
+
+The native backend opens a fresh device connection per operation. That keeps the
+existing immutable trait usable from both local and Android filesystem adapters.
+The sync planner should remain backend-agnostic.
+
+`--show-progress` is only meaningful for the external backend. The native
+backend logs a debug note because `adb_client` does not expose transfer progress
+callbacks through the APIs used here.
+
+## Config Merge
+
+ADB settings can come from CLI flags or a TOML config file. CLI scalar values
+override file scalar values. ADB flags/options are additive: config values are
+applied first, then CLI values. The default backend is `external` to preserve
+existing behavior.
+
+Config discovery order:
+
+- Explicit `--config PATH`.
+- `adbsync.toml`.
+- `.adbsync.toml`.
+- `$HOME/.config/adb-sync-rs/config.toml`.
 
 ## Excludes
 
@@ -102,7 +132,7 @@ Use a disposable path only:
 
 ```sh
 ADB=/path/to/adb
-SERIAL=192.168.0.12:43743
+SERIAL=DEVICE_IP:PORT
 REMOTE=/sdcard/Download/adbsync-rust-test
 LOCAL_SRC=/tmp/adbsync-rust-local-src
 LOCAL_PULL=/tmp/adbsync-rust-local-pull
@@ -124,6 +154,30 @@ Dry-run push:
 cargo run -- \
   --adb-bin "$ADB" \
   --adb-option s "$SERIAL" \
+  --dry-run \
+  --exclude '*.tmp' \
+  push "$LOCAL_SRC/" "$REMOTE"
+```
+
+Native Wi-Fi dry-run:
+
+```sh
+cargo run -- \
+  --adb-backend native \
+  --adb-transport wifi \
+  --adb-address "$SERIAL" \
+  --dry-run \
+  --exclude '*.tmp' \
+  push "$LOCAL_SRC/" "$REMOTE"
+```
+
+Native USB dry-run:
+
+```sh
+cargo run -- \
+  --adb-backend native \
+  --adb-transport usb \
+  --no-adb-fallback \
   --dry-run \
   --exclude '*.tmp' \
   push "$LOCAL_SRC/" "$REMOTE"
