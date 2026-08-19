@@ -174,7 +174,7 @@ impl NativeAdbBackend {
             .as_deref()
             .map(SocketAddr::from_str)
             .transpose()
-            .map_err(|error| Error::AdbConfig(format!("invalid --adb-address: {error}")))?;
+            .map_err(|error| Error::AdbConfig(format!("invalid adb address: {error}")))?;
         Ok(Self {
             transport: config.transport,
             address,
