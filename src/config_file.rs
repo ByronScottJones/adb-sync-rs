@@ -51,13 +51,26 @@ fn config_path(explicit_path: Option<&Path>) -> Option<PathBuf> {
 }
 
 fn home_config_path() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME")?;
-    Some(
-        PathBuf::from(home)
-            .join(".config")
-            .join("adb-sync-rs")
-            .join("config.toml"),
-    )
+    if let Some(path) = std::env::var_os("XDG_CONFIG_HOME") {
+        return Some(PathBuf::from(path).join("adb-sync-rs").join("config.toml"));
+    }
+
+    #[cfg(windows)]
+    {
+        let base = std::env::var_os("APPDATA").or_else(|| std::env::var_os("USERPROFILE"))?;
+        return Some(PathBuf::from(base).join("adb-sync-rs").join("config.toml"));
+    }
+
+    #[cfg(not(windows))]
+    {
+        let home = std::env::var_os("HOME")?;
+        Some(
+            PathBuf::from(home)
+                .join(".config")
+                .join("adb-sync-rs")
+                .join("config.toml"),
+        )
+    }
 }
 
 #[cfg(test)]
