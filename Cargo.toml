@@ -1,0 +1,25 @@
+[package]
+name = "better-adb-sync-rs"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Rust v2 of Better ADB Sync"
+
+[[bin]]
+name = "adbsync"
+path = "src/main.rs"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+clap = { version = "4.5", features = ["derive"] }
+encoding_rs = "0.8"
+filetime = "0.2"
+regex = "1.11"
+thiserror = "2.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+assert_cmd = "2.0"
+predicates = "3.1"
+tempfile = "3.14"
