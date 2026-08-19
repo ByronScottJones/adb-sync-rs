@@ -1,4 +1,4 @@
-use crate::adb::{AdbBackend, ShellAdbBackend};
+use crate::adb::build_adb_backend;
 use crate::cli::{Config, Direction};
 use crate::error::{Error, Result};
 use crate::fs::android::AndroidFileSystem;
@@ -18,10 +18,7 @@ pub struct Diff {
 }
 
 pub fn run(config: Config) -> Result<()> {
-    let adb: Arc<dyn AdbBackend + Send + Sync> = Arc::new(ShellAdbBackend::new(
-        config.adb_arguments.clone(),
-        config.adb_encoding.clone(),
-    ));
+    let adb = build_adb_backend(&config.adb)?;
     adb.test_connection()?;
 
     let local_fs = LocalFileSystem::new(Arc::clone(&adb), config.skip_permission_denied);

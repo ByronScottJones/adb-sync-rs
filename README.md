@@ -4,9 +4,9 @@ Rust v2 of Better ADB Sync, an rsync-like command line tool for syncing files
 between a local computer and an Android device through `adb`.
 
 This implementation keeps the familiar `adbsync push` and `adbsync pull`
-workflow while improving safety, testability, and internal structure. The first
-backend shells out to `adb`; the code is organized so a direct ADB backend can
-be added later.
+workflow while improving safety, testability, and internal structure. It can
+shell out to the Android Platform-Tools `adb` binary or use the native
+`adb_client` Rust crate for USB and Wi-Fi transports.
 
 ## Quick Start
 
@@ -39,6 +39,16 @@ cargo run -- \
   push ./src /sdcard/Download/adbsync-test
 ```
 
+Use the native backend over Wi-Fi, with external `adb` fallback enabled:
+
+```sh
+cargo run -- \
+  --adb-backend auto \
+  --adb-transport wifi \
+  --adb-address 192.168.0.12:43743 \
+  push ./src /sdcard/Download/adbsync-test
+```
+
 Always use `--dry-run` before destructive syncs:
 
 ```sh
@@ -56,9 +66,13 @@ cargo run -- --dry-run --del push ./src /sdcard/Download/adbsync-test
 Implemented and tested:
 
 - CLI parsing for push, pull, excludes, delete modes, ADB options, verbosity,
-  dry-run, and progress passthrough.
+  dry-run, native ADB options, and progress passthrough.
 - Local filesystem adapter.
-- Android filesystem adapter backed by `adb shell`, `adb push`, and `adb pull`.
+- Android filesystem adapter backed by interchangeable external and native ADB
+  backends.
+- Native `adb_client` backend for USB autodetect and Wi-Fi `host:port`
+  connections.
+- TOML config file support for ADB backend and transport settings.
 - Typed sync tree and pure sync planner.
 - Android `ls` parser tests.
 - Live Android smoke test over wireless ADB covering push, pull, excludes, and
@@ -66,6 +80,7 @@ Implemented and tested:
 
 Known limitations:
 
-- Direct ADB protocol support is not implemented.
+- Native backend transfer progress is not exposed by `adb_client`; use external
+  `adb` if terminal progress is required.
 - Real-device tests are manual; there is no automated integration harness yet.
 - Output is functional but still verbose and intended for early validation.

@@ -1,5 +1,6 @@
-use crate::adb::find_adb_executable;
-use crate::error::Result;
+use crate::adb::{AdbBackendKind, AdbRuntimeConfig, AdbTransportKind, find_adb_executable};
+use crate::config_file::load_config;
+use crate::error::{Error, Result};
 use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
 
@@ -37,8 +38,32 @@ pub struct Cli {
     #[arg(long = "show-progress")]
     pub show_progress: bool,
 
-    #[arg(long = "adb-encoding", default_value = "UTF-8")]
-    pub adb_encoding: String,
+    #[arg(long = "config", value_name = "CONFIG")]
+    pub config: Option<PathBuf>,
+
+    #[arg(long = "adb-backend", value_enum)]
+    pub adb_backend: Option<AdbBackendKind>,
+
+    #[arg(long = "adb-transport", value_enum)]
+    pub adb_transport: Option<AdbTransportKind>,
+
+    #[arg(long = "adb-address", value_name = "HOST:PORT")]
+    pub adb_address: Option<String>,
+
+    #[arg(long = "adb-private-key", value_name = "PRIVATE_KEY")]
+    pub adb_private_key: Option<PathBuf>,
+
+    #[arg(long = "adb-usb-vendor-id", value_parser = parse_u16_maybe_hex)]
+    pub adb_usb_vendor_id: Option<u16>,
+
+    #[arg(long = "adb-usb-product-id", value_parser = parse_u16_maybe_hex)]
+    pub adb_usb_product_id: Option<u16>,
+
+    #[arg(long = "no-adb-fallback")]
+    pub no_adb_fallback: bool,
+
+    #[arg(long = "adb-encoding")]
+    pub adb_encoding: Option<String>,
 
     #[arg(long = "skip-permission-denied")]
     pub skip_permission_denied: bool,
@@ -96,9 +121,8 @@ pub struct Config {
     pub delete_excluded: bool,
     pub force: bool,
     pub show_progress: bool,
-    pub adb_encoding: String,
     pub skip_permission_denied: bool,
-    pub adb_arguments: Vec<String>,
+    pub adb: AdbRuntimeConfig,
     pub direction: Direction,
 }
 
@@ -110,6 +134,9 @@ pub enum Direction {
 
 impl Cli {
     pub fn into_config(mut self) -> Result<Config> {
+        let file_config = load_config(self.config.as_deref())?;
+        let adb_file = file_config.adb;
+
         for path in &self.exclude_from {
             let contents = std::fs::read_to_string(path)?;
             self.exclude.extend(
@@ -120,16 +147,49 @@ impl Cli {
             );
         }
 
-        let adb_bin = match self.adb_bin {
-            Some(path) => path,
-            None => find_adb_executable()?,
+        let adb_backend = self
+            .adb_backend
+            .or(adb_file.backend)
+            .unwrap_or(AdbBackendKind::External);
+        let adb_transport = self
+            .adb_transport
+            .or(adb_file.transport)
+            .unwrap_or(AdbTransportKind::Auto);
+        let usb_vendor_id = self.adb_usb_vendor_id.or(adb_file.usb_vendor_id);
+        let usb_product_id = self.adb_usb_product_id.or(adb_file.usb_product_id);
+        ensure_usb_id_pair(usb_vendor_id, usb_product_id)?;
+        let fallback_external = if self.no_adb_fallback {
+            false
+        } else {
+            adb_file.fallback_external.unwrap_or(true)
         };
-        let mut adb_arguments = vec![adb_bin.to_string_lossy().into_owned()];
-        adb_arguments.extend(self.adb_flags.into_iter().map(|flag| format!("-{flag}")));
-        for pair in self.adb_options.chunks_exact(2) {
-            adb_arguments.push(format!("-{}", pair[0]));
-            adb_arguments.push(pair[1].clone());
-        }
+        let external_arguments =
+            if matches!(adb_backend, AdbBackendKind::External) || fallback_external {
+                Some(build_external_adb_arguments(
+                    self.adb_bin.or(adb_file.external_bin),
+                    adb_file.external_flags,
+                    self.adb_flags,
+                    adb_file.external_options,
+                    self.adb_options,
+                )?)
+            } else {
+                None
+            };
+
+        let adb = AdbRuntimeConfig {
+            backend: adb_backend,
+            transport: adb_transport,
+            address: self.adb_address.or(adb_file.address),
+            private_key: self.adb_private_key.or(adb_file.private_key),
+            usb_vendor_id,
+            usb_product_id,
+            fallback_external,
+            external_arguments,
+            external_encoding: self
+                .adb_encoding
+                .or(adb_file.encoding)
+                .unwrap_or_else(|| "UTF-8".to_owned()),
+        };
 
         let direction = match self.direction {
             DirectionArgs::Push { local, android } => Direction::Push { local, android },
@@ -144,10 +204,77 @@ impl Cli {
             delete_excluded: self.delete_excluded,
             force: self.force,
             show_progress: self.show_progress,
-            adb_encoding: self.adb_encoding,
             skip_permission_denied: self.skip_permission_denied,
-            adb_arguments,
+            adb,
             direction,
         })
+    }
+}
+
+fn build_external_adb_arguments(
+    adb_bin: Option<PathBuf>,
+    file_flags: Vec<String>,
+    cli_flags: Vec<String>,
+    file_options: Vec<[String; 2]>,
+    cli_options: Vec<String>,
+) -> Result<Vec<String>> {
+    let adb_bin = match adb_bin {
+        Some(path) => path,
+        None => find_adb_executable()?,
+    };
+    let mut adb_arguments = vec![adb_bin.to_string_lossy().into_owned()];
+    adb_arguments.extend(file_flags.into_iter().map(|flag| format!("-{flag}")));
+    adb_arguments.extend(cli_flags.into_iter().map(|flag| format!("-{flag}")));
+    for pair in file_options {
+        adb_arguments.push(format!("-{}", pair[0]));
+        adb_arguments.push(pair[1].clone());
+    }
+    for pair in cli_options.chunks_exact(2) {
+        adb_arguments.push(format!("-{}", pair[0]));
+        adb_arguments.push(pair[1].clone());
+    }
+    Ok(adb_arguments)
+}
+
+fn parse_u16_maybe_hex(value: &str) -> std::result::Result<u16, String> {
+    let value = value.trim();
+    let parsed = if let Some(hex) = value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))
+    {
+        u16::from_str_radix(hex, 16)
+    } else {
+        value.parse()
+    };
+    parsed.map_err(|error| format!("invalid u16 value {value:?}: {error}"))
+}
+
+fn ensure_usb_id_pair(vendor_id: Option<u16>, product_id: Option<u16>) -> Result<()> {
+    if vendor_id.is_some() == product_id.is_some() {
+        Ok(())
+    } else {
+        Err(Error::AdbConfig(
+            "USB vendor and product IDs must be supplied together".to_owned(),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_decimal_and_hex_usb_ids() {
+        assert_eq!(parse_u16_maybe_hex("1256").unwrap(), 1256);
+        assert_eq!(parse_u16_maybe_hex("0x04e8").unwrap(), 0x04e8);
+        assert_eq!(parse_u16_maybe_hex("0X6860").unwrap(), 0x6860);
+    }
+
+    #[test]
+    fn requires_usb_ids_as_pair() {
+        assert!(ensure_usb_id_pair(Some(0x04e8), Some(0x6860)).is_ok());
+        assert!(ensure_usb_id_pair(None, None).is_ok());
+        assert!(ensure_usb_id_pair(Some(0x04e8), None).is_err());
+        assert!(ensure_usb_id_pair(None, Some(0x6860)).is_err());
     }
 }

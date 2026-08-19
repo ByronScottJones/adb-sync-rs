@@ -2,15 +2,15 @@
 
 ## What This Tool Does
 
-`adbsync` synchronizes files between your computer and an Android device using
-the Android Debug Bridge (`adb`). It supports pushing local files to Android,
-pulling Android files to local storage, excluding paths, dry-runs, and optional
-destination cleanup.
+`adbsync` synchronizes files between your computer and an Android device. It
+supports pushing local files to Android, pulling Android files to local storage,
+excluding paths, dry-runs, and optional destination cleanup.
 
 ## Requirements
 
 - Rust toolchain if building from source.
-- Android Platform-Tools with `adb`.
+- Android Platform-Tools with `adb` when using the default external backend or
+  external fallback.
 - An Android device with USB debugging or wireless debugging enabled.
 - An authorized ADB connection.
 
@@ -70,10 +70,38 @@ adbsync --dry-run push ./photos /sdcard/Pictures/photos
 - `--delete-excluded`: delete destination files matching exclude patterns.
 - `--force`: allow replacing files with directories, or directories with files.
 - `--show-progress`: let `adb push` / `adb pull` show transfer progress.
+- `--config PATH`: load a TOML config file.
+- `--adb-backend external|native|auto`: choose external `adb`, native
+  `adb_client`, or native with configurable external fallback. The default is
+  `external`.
+- `--adb-transport auto|usb|wifi`: choose native transport. `auto` uses Wi-Fi
+  when an address is supplied, otherwise USB autodetect.
+- `--adb-address HOST:PORT`: Wi-Fi endpoint for the native backend.
+- `--adb-private-key PATH`: private ADB key for the native backend.
+- `--adb-usb-vendor-id ID` and `--adb-usb-product-id ID`: explicit USB device
+  IDs for the native backend. Decimal and `0x` hexadecimal forms are accepted.
+- `--no-adb-fallback`: disable external fallback for `native` or `auto`.
 - `--adb-bin PATH`: use a specific `adb` binary.
 - `--adb-option OPTION VALUE`: pass an ADB option such as `-s SERIAL`.
 - `--adb-flag FLAG`: pass an ADB flag such as `-d`.
 - `--skip-permission-denied`: skip inaccessible directories instead of failing.
+
+## Config File
+
+When `--config` is not supplied, `adbsync` checks `adbsync.toml`,
+`.adbsync.toml`, then `$HOME/.config/adb-sync-rs/config.toml`.
+
+Example:
+
+```toml
+[adb]
+backend = "auto"
+transport = "wifi"
+address = "192.168.0.12:43743"
+fallback-external = true
+external-options = [["s", "192.168.0.12:43743"]]
+encoding = "UTF-8"
+```
 
 ## Examples
 
@@ -101,6 +129,28 @@ Target a wireless debugging device:
 ```sh
 adbsync \
   --adb-option s 192.168.0.12:43743 \
+  push ./TestFiles /sdcard/Download/TestFiles
+```
+
+Use native Wi-Fi first, then fall back to external `adb` if the native
+connection fails:
+
+```sh
+adbsync \
+  --adb-backend auto \
+  --adb-transport wifi \
+  --adb-address 192.168.0.12:43743 \
+  --adb-option s 192.168.0.12:43743 \
+  push ./TestFiles /sdcard/Download/TestFiles
+```
+
+Use native USB autodetect without requiring the external `adb` binary:
+
+```sh
+adbsync \
+  --adb-backend native \
+  --adb-transport usb \
+  --no-adb-fallback \
   push ./TestFiles /sdcard/Download/TestFiles
 ```
 
