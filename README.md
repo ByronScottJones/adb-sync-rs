@@ -18,6 +18,15 @@ cargo clippy --all-targets -- -D warnings
 cargo build --release
 ```
 
+Or use the Makefile, which wraps the same workflow (run `make help` for the
+full target list):
+
+```sh
+make check    # fmt-check, clippy, test
+make build    # debug build
+make release  # optimized build
+```
+
 Push local files to Android:
 
 ```sh
