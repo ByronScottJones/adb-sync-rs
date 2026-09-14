@@ -114,6 +114,9 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 ```
 
+Or `make check` (fmt-check, clippy, test). Run `make help` for the full list
+of Makefile targets.
+
 Current unit coverage includes:
 
 - Android `ls` parser behavior.
