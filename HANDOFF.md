@@ -6,7 +6,7 @@ the specification is [`ENGINEERING.md`](ENGINEERING.md).
 
 ## 1. Status
 
-- Last updated: 2026-11-17T22:34:35Z
+- Last updated: 2026-11-17T22:40:36Z
 - In flight: none. The branch `fix/quote-external-adb-arguments` closes the
   external-backend quoting gap.
 - Results last verified 2026-11-17T22:34:35Z:
@@ -59,8 +59,12 @@ Owner of every item: Byron Scott Jones, with an AI agent assisting.
 
 ## 6. Known issues, risks, and unverified areas
 
-- Quoting for the external backend is tested only against the fake `adb`; verify
-  once on a device with a disposable path containing a space and a quote.
+- Android shared storage rejects names containing `|`, `*`, `"`, `?`, `<`, `>`,
+  `:`, or `\`. A copy of such a file fails with a generic `adb push` error.
+  Recommend a clear error or a skip with a warning.
+- `--dry-run` and the other global options must come before the subcommand;
+  after it, clap rejects them. Recommend accepting them in both places, since a
+  user who then drops the flag runs a real sync.
 - Two dependency advisories are accepted until 2027-02-17 (DEC-6). Re-check
   `adb_client` releases for a fixed `rsa` and a maintained time library.
 - `--no-color` cannot be combined with `-v` or `-q` (H-6).

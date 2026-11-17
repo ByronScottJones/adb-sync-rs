@@ -31,8 +31,15 @@ and merger). Git aliases: "Byron Scott Jones @ Elsevier" and the
 - Spec and docs: `ENGINEERING.md` REQ-NFR-2 exception removed; `HANDOFF.md`
   H-8 removed.
 - Verification: formatting, tests, and the new tests, which failed before the
-  fix (three of four; pull already worked) and pass after. Not exercised: a
-  real device.
+  fix (three of four; pull already worked) and pass after.
+- Device verification (2026-11-17T22:40:36Z): on a Samsung SM-S938U1 with the external backend
+  and `--no-adb-fallback`, a disposable folder received eight names with
+  spaces, quotes, `;`, `$()`, backquotes, `&`, and `$HOME` correctly; a second
+  push copied nothing; a pull returned an identical tree; `--del` removed only
+  the extra entries; no injected command ran. The test folder was removed.
+  Found while testing: Android shared storage rejects names with `|`, `*`,
+  `"`, `?`, `<`, `>`, `:`, or `\`, and `adbsync` then reports only a generic
+  `adb push` failure; and `--dry-run` is rejected after the subcommand.
 
 ---
 
