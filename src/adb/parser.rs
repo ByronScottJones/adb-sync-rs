@@ -1,8 +1,8 @@
 use crate::error::{Error, Result};
 use crate::tree::Metadata;
-use chrono::{NaiveDate, NaiveDateTime};
+use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 use regex::Regex;
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AndroidKind {
@@ -22,30 +22,41 @@ pub struct AndroidStat {
     pub filename: Option<String>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ParsedLsLine {
     Entry(AndroidStat),
     Total,
 }
 
+/// Parses one line of Android `ls -lab` output.
+///
+/// # Errors
+///
+/// Returns an I/O error wrapped in [`Error`] for `No such file or directory`,
+/// `Not a directory`, and `Permission denied` messages, and
+/// [`Error::AdbParse`] for any other line that is not a listing entry.
 pub fn parse_ls_line(line: &str) -> Result<ParsedLsLine> {
-    if total_re().is_match(line) {
+    if TOTAL_RE.is_match(line) {
         return Ok(ParsedLsLine::Total);
     }
-    if no_such_file_re().is_match(line) {
+    if NO_SUCH_FILE_RE.is_match(line) {
         return Err(std::io::Error::new(std::io::ErrorKind::NotFound, line).into());
     }
-    if not_directory_re().is_match(line) {
+    if NOT_DIRECTORY_RE.is_match(line) {
         return Err(std::io::Error::new(std::io::ErrorKind::NotADirectory, line).into());
     }
-    if let Some(captures) = permission_denied_re().captures(line) {
-        let filename = captures.get(1).map(|value| value.as_str()).unwrap_or(line);
+    if let Some(captures) = PERMISSION_DENIED_RE.captures(line) {
+        let filename = captures.get(1).map_or(line, |value| value.as_str());
         return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, filename).into());
     }
 
-    let captures = ls_re()
+    let captures = LS_RE
         .captures(line)
         .ok_or_else(|| Error::AdbParse(line.to_owned()))?;
-    let kind_char = captures.name("kind").unwrap().as_str();
+    let kind_char = captures
+        .name("kind")
+        .ok_or_else(|| Error::AdbParse(line.to_owned()))?
+        .as_str();
     let kind = match kind_char {
         "-" => AndroidKind::Regular,
         "b" => AndroidKind::Block,
@@ -56,7 +67,12 @@ pub fn parse_ls_line(line: &str) -> Result<ParsedLsLine> {
         "s" => AndroidKind::Socket,
         _ => return Err(Error::AdbParse(line.to_owned())),
     };
-    let mtime = parse_android_timestamp(captures.name("mtime").unwrap().as_str())?;
+    let mtime = parse_android_timestamp(
+        captures
+            .name("mtime")
+            .ok_or_else(|| Error::AdbParse(line.to_owned()))?
+            .as_str(),
+    )?;
     let filename = captures.name("filename").map(|value| {
         let mut filename = value.as_str().trim_end_matches('\r').to_owned();
         if kind == AndroidKind::Symlink {
@@ -76,11 +92,17 @@ pub fn parse_ls_line(line: &str) -> Result<ParsedLsLine> {
     }))
 }
 
+/// Parses an Android `ls` timestamp, either `YYYY-MM-DD HH:MM` or `YYYY-MM-DD`,
+/// as UTC seconds since the Unix epoch.
+///
+/// # Errors
+///
+/// Returns [`Error::AdbParse`] when `value` matches neither format.
 pub fn parse_android_timestamp(value: &str) -> Result<i64> {
     let datetime = NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M")
         .or_else(|_| {
             let date = NaiveDate::parse_from_str(value, "%Y-%m-%d")?;
-            Ok::<NaiveDateTime, chrono::ParseError>(date.and_hms_opt(0, 0, 0).unwrap())
+            Ok::<NaiveDateTime, chrono::ParseError>(date.and_time(NaiveTime::MIN))
         })
         .map_err(|error| {
             Error::AdbParse(format!("invalid Android timestamp {value:?}: {error}"))
@@ -88,35 +110,30 @@ pub fn parse_android_timestamp(value: &str) -> Result<i64> {
     Ok(datetime.and_utc().timestamp())
 }
 
-fn ls_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(
-            r"^(?P<kind>[-bcdlps])[-r][-w][-xsS][-r][-w][-xsS][-r][-w][-xtT]\s+(?:(?:\d+)\s+)?\S+\s+\S+\s+(?:(?:\S+\s+\S+\s+))?(?:(?:\d+)\s+)?(?P<mtime>\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})\s+(?P<filename>.*)$",
-        )
-        .unwrap()
-    })
+/// Compiles a constant pattern.
+///
+/// Every call site passes a string literal that the unit tests exercise, so a
+/// failure here is a programming error, not a runtime condition.
+#[expect(
+    clippy::expect_used,
+    reason = "patterns are compile-time constants covered by tests"
+)]
+pub(crate) fn constant_regex(pattern: &str) -> Regex {
+    Regex::new(pattern).expect("constant regex pattern is valid")
 }
 
-fn no_such_file_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^.*: No such file or directory$").unwrap())
-}
-
-fn not_directory_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^ls: .*: Not a directory$").unwrap())
-}
-
-fn permission_denied_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^ls: (.*): Permission denied$").unwrap())
-}
-
-fn total_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^total \d+$").unwrap())
-}
+static LS_RE: LazyLock<Regex> = LazyLock::new(|| {
+    constant_regex(
+        r"^(?P<kind>[-bcdlps])[-r][-w][-xsS][-r][-w][-xsS][-r][-w][-xtT]\s+(?:(?:\d+)\s+)?\S+\s+\S+\s+(?:(?:\S+\s+\S+\s+))?(?:(?:\d+)\s+)?(?P<mtime>\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})\s+(?P<filename>.*)$",
+    )
+});
+static NO_SUCH_FILE_RE: LazyLock<Regex> =
+    LazyLock::new(|| constant_regex(r"^.*: No such file or directory$"));
+static NOT_DIRECTORY_RE: LazyLock<Regex> =
+    LazyLock::new(|| constant_regex(r"^ls: .*: Not a directory$"));
+static PERMISSION_DENIED_RE: LazyLock<Regex> =
+    LazyLock::new(|| constant_regex(r"^ls: (.*): Permission denied$"));
+static TOTAL_RE: LazyLock<Regex> = LazyLock::new(|| constant_regex(r"^total \d+$"));
 
 #[cfg(test)]
 mod tests {
@@ -162,5 +179,38 @@ mod tests {
             parse_ls_line("total 16").unwrap(),
             ParsedLsLine::Total
         ));
+    }
+
+    #[test]
+    fn maps_error_messages_to_io_error_kinds() {
+        let kind = |line: &str| match parse_ls_line(line) {
+            Err(Error::Io(error)) => Some(error.kind()),
+            _ => None,
+        };
+        assert_eq!(
+            kind("ls: /x: No such file or directory"),
+            Some(std::io::ErrorKind::NotFound)
+        );
+        assert_eq!(
+            kind("ls: /x: Not a directory"),
+            Some(std::io::ErrorKind::NotADirectory)
+        );
+        assert_eq!(
+            kind("ls: /x: Permission denied"),
+            Some(std::io::ErrorKind::PermissionDenied)
+        );
+    }
+
+    #[test]
+    fn rejects_unrecognized_listing_lines() {
+        assert!(matches!(
+            parse_ls_line("not a listing"),
+            Err(Error::AdbParse(_))
+        ));
+    }
+
+    #[test]
+    fn parses_date_only_timestamp() {
+        assert_eq!(parse_android_timestamp("1970-01-02").unwrap(), 86_400);
     }
 }

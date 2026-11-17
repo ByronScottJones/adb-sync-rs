@@ -5,45 +5,33 @@ use crate::fs::{FileKind, FileStat, FileSystem};
 use crate::tree::Metadata;
 use chrono::{DateTime, Utc};
 use std::cell::RefCell;
+use std::fmt;
 use std::sync::Arc;
 
+/// The Android device's filesystem, reached through `adb shell`.
 pub struct AndroidFileSystem {
     adb: Arc<dyn AdbBackend + Send + Sync>,
     skip_permission_denied: bool,
     skipped: RefCell<Vec<String>>,
 }
 
+impl fmt::Debug for AndroidFileSystem {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("AndroidFileSystem")
+            .field("skip_permission_denied", &self.skip_permission_denied)
+            .finish_non_exhaustive()
+    }
+}
+
 impl AndroidFileSystem {
+    /// Creates an Android filesystem that runs its commands through `adb`.
+    #[must_use]
     pub fn new(adb: Arc<dyn AdbBackend + Send + Sync>, skip_permission_denied: bool) -> Self {
         Self {
             adb,
             skip_permission_denied,
             skipped: RefCell::new(Vec::new()),
-        }
-    }
-
-    fn command(&self, args: &[&str]) -> Vec<String> {
-        args.iter().map(|value| (*value).to_owned()).collect()
-    }
-
-    fn stat_from_line(&self, line: &str) -> Result<(Option<String>, FileStat)> {
-        match parse_ls_line(line)? {
-            ParsedLsLine::Total => Err(Error::AdbParse(line.to_owned())),
-            ParsedLsLine::Entry(stat) => Ok((
-                stat.filename,
-                FileStat {
-                    kind: match stat.kind {
-                        AndroidKind::Regular => FileKind::Regular,
-                        AndroidKind::Directory => FileKind::Directory,
-                        AndroidKind::Symlink => FileKind::Symlink,
-                        AndroidKind::Block => FileKind::Block,
-                        AndroidKind::Char => FileKind::Char,
-                        AndroidKind::Fifo => FileKind::Fifo,
-                        AndroidKind::Socket => FileKind::Socket,
-                    },
-                    metadata: stat.metadata,
-                },
-            )),
         }
     }
 }
@@ -58,7 +46,7 @@ impl FileSystem for AndroidFileSystem {
     }
 
     fn unlink(&self, path: &str) -> Result<()> {
-        for line in self.adb.shell_lines(&self.command(&["rm", path]))? {
+        for line in self.adb.shell_lines(&command(&["rm", path]))? {
             if !line.is_empty() {
                 return Err(Error::AdbParse(line));
             }
@@ -67,7 +55,7 @@ impl FileSystem for AndroidFileSystem {
     }
 
     fn remove_dir_all(&self, path: &str) -> Result<()> {
-        for line in self.adb.shell_lines(&self.command(&["rm", "-r", path]))? {
+        for line in self.adb.shell_lines(&command(&["rm", "-r", path]))? {
             if !line.is_empty() {
                 return Err(Error::AdbParse(line));
             }
@@ -76,10 +64,7 @@ impl FileSystem for AndroidFileSystem {
     }
 
     fn make_dirs(&self, path: &str) -> Result<()> {
-        for line in self
-            .adb
-            .shell_lines(&self.command(&["mkdir", "-p", path]))?
-        {
+        for line in self.adb.shell_lines(&command(&["mkdir", "-p", path]))? {
             if !line.is_empty() {
                 return Err(Error::AdbParse(line));
             }
@@ -88,7 +73,7 @@ impl FileSystem for AndroidFileSystem {
     }
 
     fn realpath(&self, path: &str) -> Result<String> {
-        let lines = self.adb.shell_lines(&self.command(&["realpath", path]))?;
+        let lines = self.adb.shell_lines(&command(&["realpath", path]))?;
         if let Some(line) = lines.into_iter().next() {
             if line.contains("No such file or directory") {
                 return Err(std::io::Error::new(std::io::ErrorKind::NotFound, line).into());
@@ -102,18 +87,16 @@ impl FileSystem for AndroidFileSystem {
     }
 
     fn lstat(&self, path: &str) -> Result<FileStat> {
-        let lines = self
-            .adb
-            .shell_lines(&self.command(&["ls", "-ladb", path]))?;
+        let lines = self.adb.shell_lines(&command(&["ls", "-ladb", path]))?;
         if let Some(line) = lines.into_iter().next() {
-            return Ok(self.stat_from_line(&line)?.1);
+            return stat_from_line(&line);
         }
         Err(Error::AdbParse("ls -ladb produced no output".to_owned()))
     }
 
     fn lstat_in_dir(&self, path: &str) -> Result<Vec<(String, FileStat)>> {
         let mut entries = Vec::new();
-        for line in self.adb.shell_lines(&self.command(&["ls", "-lab", path]))? {
+        for line in self.adb.shell_lines(&command(&["ls", "-lab", path]))? {
             match parse_ls_line(&line)? {
                 ParsedLsLine::Total => {}
                 ParsedLsLine::Entry(stat) => {
@@ -121,15 +104,7 @@ impl FileSystem for AndroidFileSystem {
                         entries.push((
                             filename,
                             FileStat {
-                                kind: match stat.kind {
-                                    AndroidKind::Regular => FileKind::Regular,
-                                    AndroidKind::Directory => FileKind::Directory,
-                                    AndroidKind::Symlink => FileKind::Symlink,
-                                    AndroidKind::Block => FileKind::Block,
-                                    AndroidKind::Char => FileKind::Char,
-                                    AndroidKind::Fifo => FileKind::Fifo,
-                                    AndroidKind::Socket => FileKind::Socket,
-                                },
+                                kind: file_kind(stat.kind),
                                 metadata: stat.metadata,
                             },
                         ));
@@ -145,7 +120,7 @@ impl FileSystem for AndroidFileSystem {
         let mtime = touch_timestamp(metadata.mtime)?;
         for line in self
             .adb
-            .shell_lines(&self.command(&["touch", "-at", &atime, "-mt", &mtime, path]))?
+            .shell_lines(&command(&["touch", "-at", &atime, "-mt", &mtime, path]))?
         {
             if !line.is_empty() {
                 return Err(Error::AdbParse(line));
@@ -187,6 +162,32 @@ impl FileSystem for AndroidFileSystem {
 
     fn permission_denied_skipped(&self) -> Vec<String> {
         self.skipped.borrow().clone()
+    }
+}
+
+fn command(args: &[&str]) -> Vec<String> {
+    args.iter().map(|value| (*value).to_owned()).collect()
+}
+
+fn file_kind(kind: AndroidKind) -> FileKind {
+    match kind {
+        AndroidKind::Regular => FileKind::Regular,
+        AndroidKind::Directory => FileKind::Directory,
+        AndroidKind::Symlink => FileKind::Symlink,
+        AndroidKind::Block => FileKind::Block,
+        AndroidKind::Char => FileKind::Char,
+        AndroidKind::Fifo => FileKind::Fifo,
+        AndroidKind::Socket => FileKind::Socket,
+    }
+}
+
+fn stat_from_line(line: &str) -> Result<FileStat> {
+    match parse_ls_line(line)? {
+        ParsedLsLine::Total => Err(Error::AdbParse(line.to_owned())),
+        ParsedLsLine::Entry(stat) => Ok(FileStat {
+            kind: file_kind(stat.kind),
+            metadata: stat.metadata,
+        }),
     }
 }
 

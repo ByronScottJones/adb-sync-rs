@@ -4,7 +4,7 @@ use crate::error::{Error, Result};
 use crate::fs::android::AndroidFileSystem;
 use crate::fs::local::LocalFileSystem;
 use crate::fs::{FileKind, FileSystem};
-use crate::tree::{TreeNode, log_tree};
+use crate::tree::{Metadata, TreeNode, log_tree};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -17,31 +17,33 @@ pub struct Diff {
     pub excluded_destination: Option<TreeNode>,
 }
 
-pub fn run(config: Config) -> Result<()> {
+/// Runs the sync described by `config`.
+///
+/// # Errors
+///
+/// Returns an error when the device cannot be reached, a tree cannot be read,
+/// a type overwrite is refused, or a delete or copy step fails.
+pub fn run(config: &Config) -> Result<()> {
     let adb = build_adb_backend(&config.adb)?;
     adb.test_connection()?;
 
     let local_fs = LocalFileSystem::new(Arc::clone(&adb), config.skip_permission_denied);
     let android_fs = AndroidFileSystem::new(Arc::clone(&adb), config.skip_permission_denied);
 
-    let (mut path_source, fs_source, mut path_destination, fs_destination): (
-        String,
+    let (path_source, fs_source, path_destination, fs_destination): (
+        &str,
         &dyn FileSystem,
-        String,
+        &str,
         &dyn FileSystem,
     ) = match &config.direction {
-        Direction::Push { local, android } => {
-            (local.clone(), &local_fs, android.clone(), &android_fs)
-        }
-        Direction::Pull { android, local } => {
-            (android.clone(), &android_fs, local.clone(), &local_fs)
-        }
+        Direction::Push { local, android } => (local, &local_fs, android, &android_fs),
+        Direction::Pull { android, local } => (android, &android_fs, local, &local_fs),
     };
 
-    (path_source, path_destination) =
-        fix_destination_path(&path_source, fs_source, &path_destination, fs_destination)?;
-    path_source = fs_source.normpath(&path_source);
-    path_destination = fs_destination.normpath(&path_destination);
+    let (path_source, path_destination) =
+        fix_destination_path(path_source, fs_source, path_destination, fs_destination)?;
+    let path_source = fs_source.normpath(&path_source);
+    let path_destination = fs_destination.normpath(&path_destination);
 
     let source_tree = fs_source
         .get_tree(&path_source, config.copy_links)?
@@ -65,7 +67,7 @@ pub fn run(config: Config) -> Result<()> {
         &path_destination,
         fs_destination,
         &config.exclude,
-    )?;
+    );
     tracing::debug!("Exclude patterns: {:?}", exclude_patterns);
     let diff = diff_trees(
         Some(&source_tree),
@@ -77,72 +79,122 @@ pub fn run(config: Config) -> Result<()> {
         fs_destination,
         !config.dry_run && !config.force,
     )?;
+    log_diff(&diff, &path_source, &path_destination);
 
-    log_optional("Delete tree", &path_destination, &diff.delete);
+    let context = DiffContext {
+        exclude_patterns: &exclude_patterns,
+        fs_source,
+        fs_destination,
+        refuse_type_overwrite: false,
+    };
+    let removals = destination_tree
+        .as_ref()
+        .map_or_else(Vec::new, |destination| {
+            context.removals(
+                RemovalOptions {
+                    delete: config.delete,
+                    delete_excluded: config.delete_excluded,
+                },
+                &source_tree,
+                destination,
+                &path_source,
+                &path_destination,
+            )
+        });
+
+    tracing::info!("SYNCING");
+    let endpoints = Endpoints {
+        fs_source,
+        fs_destination,
+        path_source: &path_source,
+        path_destination: &path_destination,
+    };
+    apply_diff(config, &endpoints, &diff, &removals)
+}
+
+/// Both sides of a sync, with the path being processed on each.
+#[derive(Clone, Copy)]
+struct Endpoints<'a> {
+    fs_source: &'a dyn FileSystem,
+    fs_destination: &'a dyn FileSystem,
+    path_source: &'a str,
+    path_destination: &'a str,
+}
+
+fn log_diff(diff: &Diff, path_source: &str, path_destination: &str) {
+    log_optional("Delete tree", path_destination, diff.delete.as_ref());
     log_optional(
         "Copy tree",
         &format!("{path_source} --> {path_destination}"),
-        &diff.copy,
+        diff.copy.as_ref(),
     );
-    log_optional("Source excluded tree", &path_source, &diff.excluded_source);
+    log_optional(
+        "Source excluded tree",
+        path_source,
+        diff.excluded_source.as_ref(),
+    );
     log_optional(
         "Destination unaccounted tree",
-        &path_destination,
-        &diff.unaccounted_destination,
+        path_destination,
+        diff.unaccounted_destination.as_ref(),
     );
     log_optional(
         "Destination excluded tree",
-        &path_destination,
-        &diff.excluded_destination,
+        path_destination,
+        diff.excluded_destination.as_ref(),
     );
+}
 
-    tracing::info!("SYNCING");
-    if let Some(tree) = &diff.delete {
-        remove_tree(fs_destination, &path_destination, tree, config.dry_run)?;
-    }
+fn apply_diff(
+    config: &Config,
+    endpoints: &Endpoints<'_>,
+    diff: &Diff,
+    removals: &[Removal],
+) -> Result<()> {
+    let Endpoints {
+        fs_source,
+        fs_destination,
+        path_source,
+        path_destination,
+    } = *endpoints;
 
-    if config.delete_excluded
-        && let Some(tree) = &diff.excluded_destination
-    {
-        remove_tree_contents(fs_destination, &path_destination, tree, config.dry_run)?;
-    }
-
-    if config.delete {
-        let unaccounted = if config.delete_excluded {
-            diff.unaccounted_destination.as_ref().cloned()
-        } else {
-            remove_excluded_folders_from_unaccounted_tree(
-                diff.unaccounted_destination.as_ref(),
-                diff.excluded_destination.as_ref(),
-            )
-        };
-        if let Some(tree) = &unaccounted {
-            remove_tree_contents(fs_destination, &path_destination, tree, config.dry_run)?;
-        }
-    }
+    execute_removals(fs_destination, removals, config.dry_run)?;
 
     if let Some(tree) = &diff.copy {
         let relative = if matches!(tree, TreeNode::File(_)) {
-            fs_destination.split(&path_source).1
+            fs_destination.split(path_source).1
         } else {
             ".".to_owned()
         };
         copy_tree(
-            fs_destination,
-            fs_source,
-            &path_source,
+            config,
+            &Endpoints {
+                fs_source,
+                fs_destination,
+                path_source,
+                path_destination,
+            },
             &relative,
             tree,
-            &path_destination,
-            config.dry_run,
-            config.show_progress,
         )?;
     }
 
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Computes what to delete and copy to make `destination` match `source`.
+///
+/// `refuse_type_overwrite` makes a file-versus-directory conflict an error
+/// instead of a delete and copy.
+///
+/// # Errors
+///
+/// Returns [`Error::RefuseOverwrite`] when `refuse_type_overwrite` is set and a
+/// file would replace a directory or the reverse.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "public planner entry point kept stable; arguments are bundled internally"
+)]
 pub fn diff_trees(
     source: Option<&TreeNode>,
     destination: Option<&TreeNode>,
@@ -153,219 +205,404 @@ pub fn diff_trees(
     fs_destination: &dyn FileSystem,
     refuse_type_overwrite: bool,
 ) -> Result<Diff> {
-    let excluded = exclude_patterns.iter().any(|pattern| {
-        let matches = fnmatch(pattern, path_destination);
-        tracing::debug!(
-            "Exclude check pattern={:?} path={:?} matches={}",
-            pattern,
-            path_destination,
-            matches
-        );
-        matches
-    });
+    DiffContext {
+        exclude_patterns,
+        fs_source,
+        fs_destination,
+        refuse_type_overwrite,
+    }
+    .diff(source, destination, path_source, path_destination)
+}
 
-    if excluded {
-        return Ok(Diff {
-            excluded_source: source.cloned(),
-            excluded_destination: destination.cloned(),
-            unaccounted_destination: if source.is_none() {
-                destination.cloned()
-            } else {
-                None
-            },
-            ..Diff::default()
-        });
+/// The settings shared by every step of a tree diff.
+struct DiffContext<'a> {
+    exclude_patterns: &'a [String],
+    fs_source: &'a dyn FileSystem,
+    fs_destination: &'a dyn FileSystem,
+    refuse_type_overwrite: bool,
+}
+
+/// One thing to remove from the destination before copying.
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum Removal {
+    /// A file, removed with `unlink`.
+    File(String),
+    /// A directory and everything below it.
+    Directory(String),
+}
+
+impl Removal {
+    fn of(node: &TreeNode, path: &str) -> Self {
+        match node {
+            TreeNode::File(_) => Self::File(path.to_owned()),
+            TreeNode::Directory { .. } => Self::Directory(path.to_owned()),
+        }
+    }
+}
+
+/// Which destination content, beyond what a copy replaces, may be removed.
+#[derive(Clone, Copy, Debug)]
+struct RemovalOptions {
+    /// Remove destination content that has no counterpart in the source.
+    delete: bool,
+    /// Remove destination content that matches an exclude pattern.
+    delete_excluded: bool,
+}
+
+/// The five result trees of one directory level, collected from its children.
+#[derive(Default)]
+struct ChildDiffs {
+    delete: BTreeMap<String, TreeNode>,
+    copy: BTreeMap<String, TreeNode>,
+    excluded_source: BTreeMap<String, TreeNode>,
+    unaccounted_destination: BTreeMap<String, TreeNode>,
+    excluded_destination: BTreeMap<String, TreeNode>,
+}
+
+impl ChildDiffs {
+    fn add(&mut self, name: &str, diff: Diff) {
+        insert_if_some(&mut self.delete, name, diff.delete);
+        insert_if_some(&mut self.copy, name, diff.copy);
+        insert_if_some(&mut self.excluded_source, name, diff.excluded_source);
+        insert_if_some(
+            &mut self.unaccounted_destination,
+            name,
+            diff.unaccounted_destination,
+        );
+        insert_if_some(
+            &mut self.excluded_destination,
+            name,
+            diff.excluded_destination,
+        );
     }
 
-    match (source, destination) {
-        (None, None) => Ok(Diff::default()),
-        (None, Some(TreeNode::File(metadata))) => Ok(Diff {
-            unaccounted_destination: Some(TreeNode::File(*metadata)),
-            ..Diff::default()
-        }),
-        (None, Some(TreeNode::Directory { metadata, children })) => {
-            let mut unaccounted_destination = BTreeMap::new();
-            let mut excluded_destination = BTreeMap::new();
-            for (name, child) in children {
-                let child_diff = diff_trees(
-                    None,
-                    Some(child),
-                    &fs_source.join(path_source, name),
-                    &fs_destination.join(path_destination, name),
-                    exclude_patterns,
-                    fs_source,
-                    fs_destination,
-                    refuse_type_overwrite,
-                )?;
-                insert_if_some(
-                    &mut unaccounted_destination,
-                    name,
-                    child_diff.unaccounted_destination,
-                );
-                insert_if_some(
-                    &mut excluded_destination,
-                    name,
-                    child_diff.excluded_destination,
-                );
-            }
-            Ok(Diff {
-                unaccounted_destination: Some(TreeNode::Directory {
-                    metadata: *metadata,
-                    children: unaccounted_destination,
-                }),
-                excluded_destination: dir_if_not_empty(*metadata, excluded_destination),
-                ..Diff::default()
-            })
+    fn into_diff(self, metadata: Metadata) -> Diff {
+        Diff {
+            delete: dir_if_not_empty(metadata, self.delete),
+            copy: dir_if_not_empty(metadata, self.copy),
+            excluded_source: dir_if_not_empty(metadata, self.excluded_source),
+            unaccounted_destination: dir_if_not_empty(metadata, self.unaccounted_destination),
+            excluded_destination: dir_if_not_empty(metadata, self.excluded_destination),
         }
-        (Some(TreeNode::File(metadata)), None) => Ok(Diff {
-            copy: Some(TreeNode::File(*metadata)),
-            ..Diff::default()
-        }),
-        (Some(TreeNode::Directory { metadata, children }), None) => {
-            let mut copy = BTreeMap::new();
-            let mut excluded_source = BTreeMap::new();
-            for (name, child) in children {
-                let child_diff = diff_trees(
-                    Some(child),
-                    None,
-                    &fs_source.join(path_source, name),
-                    &fs_destination.join(path_destination, name),
-                    exclude_patterns,
-                    fs_source,
-                    fs_destination,
-                    refuse_type_overwrite,
-                )?;
-                insert_if_some(&mut copy, name, child_diff.copy);
-                insert_if_some(&mut excluded_source, name, child_diff.excluded_source);
-            }
-            Ok(Diff {
-                copy: Some(TreeNode::Directory {
-                    metadata: *metadata,
-                    children: copy,
-                }),
-                excluded_source: dir_if_not_empty(*metadata, excluded_source),
+    }
+}
+
+impl DiffContext<'_> {
+    fn is_excluded(&self, path_destination: &str) -> bool {
+        self.exclude_patterns.iter().any(|pattern| {
+            let matches = fnmatch(pattern, path_destination);
+            tracing::debug!(
+                "Exclude check pattern={:?} path={:?} matches={}",
+                pattern,
+                path_destination,
+                matches
+            );
+            matches
+        })
+    }
+
+    fn child(
+        &self,
+        name: &str,
+        source: Option<&TreeNode>,
+        destination: Option<&TreeNode>,
+        path_source: &str,
+        path_destination: &str,
+    ) -> Result<Diff> {
+        self.diff(
+            source,
+            destination,
+            &self.fs_source.join(path_source, name),
+            &self.fs_destination.join(path_destination, name),
+        )
+    }
+
+    fn diff(
+        &self,
+        source: Option<&TreeNode>,
+        destination: Option<&TreeNode>,
+        path_source: &str,
+        path_destination: &str,
+    ) -> Result<Diff> {
+        if self.is_excluded(path_destination) {
+            return Ok(Diff {
+                excluded_source: source.cloned(),
+                excluded_destination: destination.cloned(),
+                unaccounted_destination: if source.is_none() {
+                    destination.cloned()
+                } else {
+                    None
+                },
                 ..Diff::default()
-            })
+            });
         }
-        (Some(TreeNode::File(source_meta)), Some(TreeNode::File(destination_meta))) => {
-            if source_meta.mtime > destination_meta.mtime {
+
+        match (source, destination) {
+            (None, None) => Ok(Diff::default()),
+            (None, Some(TreeNode::File(metadata))) => Ok(Diff {
+                unaccounted_destination: Some(TreeNode::File(*metadata)),
+                ..Diff::default()
+            }),
+            (None, Some(TreeNode::Directory { metadata, children })) => {
+                let mut diffs = ChildDiffs::default();
+                for (name, child) in children {
+                    let child_diff =
+                        self.child(name, None, Some(child), path_source, path_destination)?;
+                    diffs.add(name, child_diff);
+                }
                 Ok(Diff {
-                    delete: destination.cloned(),
-                    copy: source.cloned(),
+                    unaccounted_destination: Some(TreeNode::Directory {
+                        metadata: *metadata,
+                        children: diffs.unaccounted_destination,
+                    }),
+                    excluded_destination: dir_if_not_empty(*metadata, diffs.excluded_destination),
                     ..Diff::default()
                 })
-            } else {
-                Ok(Diff::default())
             }
-        }
-        (Some(source @ TreeNode::File(_)), Some(destination @ TreeNode::Directory { .. })) => {
-            if refuse_type_overwrite {
-                return Err(Error::RefuseOverwrite {
-                    source_kind: "file",
-                    source_path: path_source.to_owned(),
-                    destination_kind: "directory",
-                    destination: path_destination.to_owned(),
-                });
-            }
-            Ok(Diff {
-                delete: Some(destination.clone()),
-                copy: Some(source.clone()),
-                unaccounted_destination: Some(destination.clone()),
+            (Some(TreeNode::File(metadata)), None) => Ok(Diff {
+                copy: Some(TreeNode::File(*metadata)),
                 ..Diff::default()
-            })
-        }
-        (Some(source @ TreeNode::Directory { .. }), Some(destination @ TreeNode::File(_))) => {
-            if refuse_type_overwrite {
-                return Err(Error::RefuseOverwrite {
-                    source_kind: "directory",
-                    source_path: path_source.to_owned(),
-                    destination_kind: "file",
-                    destination: path_destination.to_owned(),
-                });
-            }
-            Ok(Diff {
-                delete: Some(destination.clone()),
-                copy: Some(source.clone()),
-                ..Diff::default()
-            })
-        }
-        (
-            Some(TreeNode::Directory {
-                metadata,
-                children: source_children,
             }),
-            Some(TreeNode::Directory {
-                children: destination_children,
-                ..
-            }),
-        ) => {
-            let mut delete = BTreeMap::new();
-            let mut copy = BTreeMap::new();
-            let mut excluded_source = BTreeMap::new();
-            let mut unaccounted_destination = BTreeMap::new();
-            let mut excluded_destination = BTreeMap::new();
-
-            for (name, source_child) in source_children {
-                let child_diff = diff_trees(
-                    Some(source_child),
-                    destination_children.get(name),
-                    &fs_source.join(path_source, name),
-                    &fs_destination.join(path_destination, name),
-                    exclude_patterns,
-                    fs_source,
-                    fs_destination,
-                    refuse_type_overwrite,
-                )?;
-                insert_if_some(&mut delete, name, child_diff.delete);
-                insert_if_some(&mut copy, name, child_diff.copy);
-                insert_if_some(&mut excluded_source, name, child_diff.excluded_source);
-                insert_if_some(
-                    &mut unaccounted_destination,
-                    name,
-                    child_diff.unaccounted_destination,
-                );
-                insert_if_some(
-                    &mut excluded_destination,
-                    name,
-                    child_diff.excluded_destination,
-                );
-            }
-
-            for (name, destination_child) in destination_children {
-                if source_children.contains_key(name) {
-                    continue;
+            (Some(TreeNode::Directory { metadata, children }), None) => {
+                let mut diffs = ChildDiffs::default();
+                for (name, child) in children {
+                    let child_diff =
+                        self.child(name, Some(child), None, path_source, path_destination)?;
+                    diffs.add(name, child_diff);
                 }
-                let child_diff = diff_trees(
-                    None,
-                    Some(destination_child),
-                    &fs_source.join(path_source, name),
-                    &fs_destination.join(path_destination, name),
-                    exclude_patterns,
-                    fs_source,
-                    fs_destination,
-                    refuse_type_overwrite,
-                )?;
-                insert_if_some(&mut delete, name, child_diff.delete);
-                insert_if_some(
-                    &mut unaccounted_destination,
-                    name,
-                    child_diff.unaccounted_destination,
-                );
-                insert_if_some(
-                    &mut excluded_destination,
-                    name,
-                    child_diff.excluded_destination,
+                Ok(Diff {
+                    copy: Some(TreeNode::Directory {
+                        metadata: *metadata,
+                        children: diffs.copy,
+                    }),
+                    excluded_source: dir_if_not_empty(*metadata, diffs.excluded_source),
+                    ..Diff::default()
+                })
+            }
+            (Some(TreeNode::File(source_meta)), Some(TreeNode::File(destination_meta))) => {
+                if source_meta.mtime > destination_meta.mtime {
+                    Ok(Diff {
+                        delete: destination.cloned(),
+                        copy: source.cloned(),
+                        ..Diff::default()
+                    })
+                } else {
+                    Ok(Diff::default())
+                }
+            }
+            (Some(source @ TreeNode::File(_)), Some(destination @ TreeNode::Directory { .. })) => {
+                self.type_conflict(source, destination, path_source, path_destination, true)
+            }
+            (Some(source @ TreeNode::Directory { .. }), Some(destination @ TreeNode::File(_))) => {
+                self.type_conflict(source, destination, path_source, path_destination, false)
+            }
+            (
+                Some(TreeNode::Directory {
+                    metadata,
+                    children: source_children,
+                }),
+                Some(TreeNode::Directory {
+                    children: destination_children,
+                    ..
+                }),
+            ) => self.diff_directories(
+                *metadata,
+                source_children,
+                destination_children,
+                path_source,
+                path_destination,
+            ),
+        }
+    }
+
+    /// Merges the children of two directories that exist on both sides.
+    fn diff_directories(
+        &self,
+        metadata: Metadata,
+        source_children: &BTreeMap<String, TreeNode>,
+        destination_children: &BTreeMap<String, TreeNode>,
+        path_source: &str,
+        path_destination: &str,
+    ) -> Result<Diff> {
+        let mut diffs = ChildDiffs::default();
+        for (name, source_child) in source_children {
+            let child_diff = self.child(
+                name,
+                Some(source_child),
+                destination_children.get(name),
+                path_source,
+                path_destination,
+            )?;
+            diffs.add(name, child_diff);
+        }
+        for (name, destination_child) in destination_children {
+            if source_children.contains_key(name) {
+                continue;
+            }
+            let child_diff = self.child(
+                name,
+                None,
+                Some(destination_child),
+                path_source,
+                path_destination,
+            )?;
+            // A destination-only child has no source, so only its delete,
+            // unaccounted, and excluded trees can be non-empty.
+            diffs.add(name, child_diff);
+        }
+        Ok(diffs.into_diff(metadata))
+    }
+
+    /// Lists what to remove from the destination before copying.
+    ///
+    /// A directory that exists on both sides is never removed as a whole;
+    /// only the entries inside it that are replaced or unwanted are listed.
+    fn removals(
+        &self,
+        options: RemovalOptions,
+        source: &TreeNode,
+        destination: &TreeNode,
+        path_source: &str,
+        path_destination: &str,
+    ) -> Vec<Removal> {
+        let mut removals = Vec::new();
+        self.plan_removals(
+            options,
+            Some(source),
+            destination,
+            (path_source, path_destination),
+            &mut removals,
+        );
+        removals
+    }
+
+    fn plan_removals(
+        &self,
+        options: RemovalOptions,
+        source: Option<&TreeNode>,
+        destination: &TreeNode,
+        (path_source, path_destination): (&str, &str),
+        removals: &mut Vec<Removal>,
+    ) {
+        if self.is_excluded(path_destination) {
+            if options.delete_excluded {
+                removals.push(Removal::of(destination, path_destination));
+            }
+            return;
+        }
+        match (source, destination) {
+            (None, TreeNode::File(_)) => {
+                if options.delete {
+                    removals.push(Removal::of(destination, path_destination));
+                }
+            }
+            (None, TreeNode::Directory { children, .. }) => {
+                let has_excluded = self.contains_excluded(destination, path_destination);
+                if options.delete && (options.delete_excluded || !has_excluded) {
+                    removals.push(Removal::of(destination, path_destination));
+                } else if options.delete || (options.delete_excluded && has_excluded) {
+                    // The directory holds content to keep, so remove entry by entry.
+                    self.plan_children(
+                        options,
+                        None,
+                        children,
+                        (path_source, path_destination),
+                        removals,
+                    );
+                }
+            }
+            (Some(TreeNode::File(source_meta)), TreeNode::File(destination_meta)) => {
+                if source_meta.mtime > destination_meta.mtime {
+                    removals.push(Removal::of(destination, path_destination));
+                }
+            }
+            (Some(TreeNode::File(_)), TreeNode::Directory { .. })
+            | (Some(TreeNode::Directory { .. }), TreeNode::File(_)) => {
+                removals.push(Removal::of(destination, path_destination));
+            }
+            (
+                Some(TreeNode::Directory {
+                    children: source_children,
+                    ..
+                }),
+                TreeNode::Directory {
+                    children: destination_children,
+                    ..
+                },
+            ) => {
+                self.plan_children(
+                    options,
+                    Some(source_children),
+                    destination_children,
+                    (path_source, path_destination),
+                    removals,
                 );
             }
-
-            Ok(Diff {
-                delete: dir_if_not_empty(*metadata, delete),
-                copy: dir_if_not_empty(*metadata, copy),
-                excluded_source: dir_if_not_empty(*metadata, excluded_source),
-                unaccounted_destination: dir_if_not_empty(*metadata, unaccounted_destination),
-                excluded_destination: dir_if_not_empty(*metadata, excluded_destination),
-            })
         }
+    }
+
+    fn plan_children(
+        &self,
+        options: RemovalOptions,
+        source_children: Option<&BTreeMap<String, TreeNode>>,
+        destination_children: &BTreeMap<String, TreeNode>,
+        (path_source, path_destination): (&str, &str),
+        removals: &mut Vec<Removal>,
+    ) {
+        for (name, child) in destination_children {
+            self.plan_removals(
+                options,
+                source_children.and_then(|children| children.get(name)),
+                child,
+                (
+                    &self.fs_source.join(path_source, name),
+                    &self.fs_destination.join(path_destination, name),
+                ),
+                removals,
+            );
+        }
+    }
+
+    /// Whether any entry below `node` matches an exclude pattern.
+    fn contains_excluded(&self, node: &TreeNode, path_destination: &str) -> bool {
+        let TreeNode::Directory { children, .. } = node else {
+            return false;
+        };
+        children.iter().any(|(name, child)| {
+            let path = self.fs_destination.join(path_destination, name);
+            self.is_excluded(&path) || self.contains_excluded(child, &path)
+        })
+    }
+
+    /// Handles a file on one side and a directory on the other.
+    fn type_conflict(
+        &self,
+        source: &TreeNode,
+        destination: &TreeNode,
+        path_source: &str,
+        path_destination: &str,
+        source_is_file: bool,
+    ) -> Result<Diff> {
+        if self.refuse_type_overwrite {
+            let (source_kind, destination_kind) = if source_is_file {
+                ("file", "directory")
+            } else {
+                ("directory", "file")
+            };
+            return Err(Error::RefuseOverwrite {
+                source_kind,
+                source_path: path_source.to_owned(),
+                destination_kind,
+                destination: path_destination.to_owned(),
+            });
+        }
+        Ok(Diff {
+            delete: Some(destination.clone()),
+            copy: Some(source.clone()),
+            // A directory replaced by a file leaves its old contents unaccounted for.
+            unaccounted_destination: source_is_file.then(|| destination.clone()),
+            ..Diff::default()
+        })
     }
 }
 
@@ -409,69 +646,64 @@ fn fix_destination_path(
     Ok((source.to_owned(), destination.to_owned()))
 }
 
-fn remove_tree(fs: &dyn FileSystem, path: &str, tree: &TreeNode, dry_run: bool) -> Result<()> {
-    tracing::info!("Removing {path}");
-    if dry_run {
-        return Ok(());
-    }
-    match tree {
-        TreeNode::File(_) => fs.unlink(path),
-        TreeNode::Directory { .. } => fs.remove_dir_all(path),
-    }
-}
-
-fn remove_tree_contents(
-    fs: &dyn FileSystem,
-    path: &str,
-    tree: &TreeNode,
-    dry_run: bool,
-) -> Result<()> {
-    match tree {
-        TreeNode::File(_) => remove_tree(fs, path, tree, dry_run),
-        TreeNode::Directory { children, .. } => {
-            for (name, child) in children {
-                remove_tree(fs, &fs.join(path, name), child, dry_run)?;
-            }
-            Ok(())
+/// Performs the planned removals, or only logs them when `dry_run` is set.
+fn execute_removals(fs: &dyn FileSystem, removals: &[Removal], dry_run: bool) -> Result<()> {
+    for removal in removals {
+        let path = match removal {
+            Removal::File(path) | Removal::Directory(path) => path,
+        };
+        tracing::info!("Removing {path}");
+        if dry_run {
+            continue;
+        }
+        match removal {
+            Removal::File(path) => fs.unlink(path)?,
+            Removal::Directory(path) => fs.remove_dir_all(path)?,
         }
     }
+    Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn copy_tree(
-    fs_destination: &dyn FileSystem,
-    fs_source: &dyn FileSystem,
-    source_path: &str,
+    config: &Config,
+    endpoints: &Endpoints<'_>,
     relative_path: &str,
     tree: &TreeNode,
-    destination_path: &str,
-    dry_run: bool,
-    show_progress: bool,
 ) -> Result<()> {
+    let Endpoints {
+        fs_source,
+        fs_destination,
+        path_source,
+        path_destination,
+    } = *endpoints;
     match tree {
         TreeNode::File(metadata) => {
             tracing::info!("{relative_path}");
-            if !dry_run {
-                fs_destination.push_file_here(source_path, destination_path, show_progress)?;
-                fs_destination.set_times(destination_path, *metadata)?;
+            if !config.dry_run {
+                fs_destination.push_file_here(
+                    path_source,
+                    path_destination,
+                    config.show_progress,
+                )?;
+                fs_destination.set_times(path_destination, *metadata)?;
             }
         }
         TreeNode::Directory { metadata, children } => {
             tracing::info!("{}{}", relative_path, fs_destination.sep());
-            if !dry_run {
-                fs_destination.make_dirs(destination_path)?;
-                fs_destination.set_times(destination_path, *metadata)?;
+            if !config.dry_run {
+                fs_destination.make_dirs(path_destination)?;
+                fs_destination.set_times(path_destination, *metadata)?;
             }
             for (name, child) in children {
                 copy_tree(
-                    fs_destination,
-                    fs_source,
-                    &fs_source.join(source_path, name),
+                    config,
+                    &Endpoints {
+                        path_source: &fs_source.join(path_source, name),
+                        path_destination: &fs_destination.join(path_destination, name),
+                        ..*endpoints
+                    },
                     &fs_source.join(relative_path, name),
                     child,
-                    &fs_destination.join(destination_path, name),
-                    dry_run,
-                    show_progress,
                 )?;
             }
         }
@@ -479,44 +711,13 @@ fn copy_tree(
     Ok(())
 }
 
-fn remove_excluded_folders_from_unaccounted_tree(
-    unaccounted: Option<&TreeNode>,
-    excluded: Option<&TreeNode>,
-) -> Option<TreeNode> {
-    match (unaccounted, excluded) {
-        (None, _) => None,
-        (Some(node), None) => Some(node.clone()),
-        (Some(TreeNode::File(_)), Some(_)) => None,
-        (
-            Some(TreeNode::Directory { metadata, children }),
-            Some(TreeNode::Directory {
-                children: excluded_children,
-                ..
-            }),
-        ) => {
-            let children = children
-                .iter()
-                .filter_map(|(name, child)| {
-                    remove_excluded_folders_from_unaccounted_tree(
-                        Some(child),
-                        excluded_children.get(name),
-                    )
-                    .map(|node| (name.clone(), node))
-                })
-                .collect();
-            dir_if_not_empty(*metadata, children)
-        }
-        (Some(_), Some(_)) => None,
-    }
-}
-
 fn build_exclude_patterns(
     source_tree: &TreeNode,
     destination: &str,
     fs_destination: &dyn FileSystem,
     excludes: &[String],
-) -> Result<Vec<String>> {
-    Ok(excludes
+) -> Vec<String> {
+    excludes
         .iter()
         .map(|exclude| {
             if matches!(source_tree, TreeNode::Directory { .. }) {
@@ -525,7 +726,7 @@ fn build_exclude_patterns(
                 fs_destination.normpath(&format!("{destination}{exclude}"))
             }
         })
-        .collect())
+        .collect()
 }
 
 fn fnmatch(pattern: &str, candidate: &str) -> bool {
@@ -549,11 +750,7 @@ fn fnmatch(pattern: &str, candidate: &str) -> bool {
                 let negate = class.first() == Some(&'!');
                 let class = if negate { &class[1..] } else { class };
                 let matched = class.contains(&candidate[0]);
-                if matched != negate {
-                    inner(&rest[end + 1..], &candidate[1..])
-                } else {
-                    false
-                }
+                matched != negate && inner(&rest[end + 1..], &candidate[1..])
             }
             [head, rest @ ..] => {
                 !candidate.is_empty() && *head == candidate[0] && inner(rest, &candidate[1..])
@@ -572,10 +769,7 @@ fn insert_if_some(map: &mut BTreeMap<String, TreeNode>, name: &str, value: Optio
     }
 }
 
-fn dir_if_not_empty(
-    metadata: crate::tree::Metadata,
-    children: BTreeMap<String, TreeNode>,
-) -> Option<TreeNode> {
+fn dir_if_not_empty(metadata: Metadata, children: BTreeMap<String, TreeNode>) -> Option<TreeNode> {
     if children.is_empty() {
         None
     } else {
@@ -583,7 +777,7 @@ fn dir_if_not_empty(
     }
 }
 
-fn log_optional(title: &str, root: &str, tree: &Option<TreeNode>) {
+fn log_optional(title: &str, root: &str, tree: Option<&TreeNode>) {
     tracing::info!("{title}:");
     if let Some(tree) = tree {
         log_tree(root, tree, false);
@@ -597,6 +791,7 @@ mod tests {
     use super::*;
     use crate::fs::{FileStat, FileSystem};
     use crate::tree::Metadata;
+    use rstest::rstest;
     use std::cell::RefCell;
 
     #[derive(Default)]
@@ -807,5 +1002,199 @@ mod tests {
             "/sdcard/Download/adbsync-rust-test/*.tmp",
             "/sdcard/Download/adbsync-rust-test/root.txt"
         ));
+    }
+
+    fn plan(
+        options: RemovalOptions,
+        source: &TreeNode,
+        destination: &TreeNode,
+        exclude: &[&str],
+    ) -> Vec<Removal> {
+        let fs = FakeFs::default();
+        let patterns: Vec<String> = exclude
+            .iter()
+            .map(|pattern| (*pattern).to_owned())
+            .collect();
+        DiffContext {
+            exclude_patterns: &patterns,
+            fs_source: &fs,
+            fs_destination: &fs,
+            refuse_type_overwrite: false,
+        }
+        .removals(options, source, destination, "/src", "/dst")
+    }
+
+    const KEEP: RemovalOptions = RemovalOptions {
+        delete: false,
+        delete_excluded: false,
+    };
+    const DEL: RemovalOptions = RemovalOptions {
+        delete: true,
+        delete_excluded: false,
+    };
+    const DEL_EXCLUDED: RemovalOptions = RemovalOptions {
+        delete: false,
+        delete_excluded: true,
+    };
+    const DEL_BOTH: RemovalOptions = RemovalOptions {
+        delete: true,
+        delete_excluded: true,
+    };
+
+    fn remove_file(path: &str) -> Removal {
+        Removal::File(path.to_owned())
+    }
+
+    fn remove_dir(path: &str) -> Removal {
+        Removal::Directory(path.to_owned())
+    }
+
+    #[test]
+    fn spec_worked_example_matches_section_5_4() {
+        // ENGINEERING.md section 5.4: a.txt is newer, b.txt is new, c.txt is destination-only.
+        let fs = FakeFs::default();
+        let source = dir([("a.txt", file(120)), ("b.txt", file(60))]);
+        let destination = dir([("a.txt", file(60)), ("c.txt", file(60))]);
+
+        let diff = diff_trees(
+            Some(&source),
+            Some(&destination),
+            "/src",
+            "/dst",
+            &[],
+            &fs,
+            &fs,
+            true,
+        )
+        .unwrap();
+
+        assert_eq!(diff.delete, Some(dir([("a.txt", file(60))])));
+        assert_eq!(
+            diff.copy,
+            Some(dir([("a.txt", file(120)), ("b.txt", file(60))]))
+        );
+        assert_eq!(
+            diff.unaccounted_destination,
+            Some(dir([("c.txt", file(60))]))
+        );
+        assert_eq!(
+            plan(KEEP, &source, &destination, &[]),
+            [remove_file("/dst/a.txt")]
+        );
+        assert_eq!(
+            plan(DEL, &source, &destination, &[]),
+            [remove_file("/dst/a.txt"), remove_file("/dst/c.txt")]
+        );
+    }
+
+    #[test]
+    fn replacing_a_file_never_removes_its_directory() {
+        let source = dir([("sub", dir([("a", file(120)), ("b", file(60))]))]);
+        let destination = dir([("sub", dir([("a", file(60)), ("b", file(60))]))]);
+
+        assert_eq!(
+            plan(DEL_BOTH, &source, &destination, &[]),
+            [remove_file("/dst/sub/a")]
+        );
+    }
+
+    #[test]
+    fn unchanged_trees_remove_nothing() {
+        let tree = dir([("a", file(60)), ("sub", dir([("b", file(60))]))]);
+
+        assert_eq!(plan(DEL_BOTH, &tree, &tree, &[]), []);
+    }
+
+    #[rstest]
+    #[case::kept_by_default(KEEP, &[])]
+    #[case::removed_with_del(DEL, &["/dst/only.txt"])]
+    fn destination_only_file(#[case] options: RemovalOptions, #[case] expected: &[&str]) {
+        let source = dir([("a", file(60))]);
+        let destination = dir([("a", file(60)), ("only.txt", file(60))]);
+        let expected: Vec<Removal> = expected.iter().map(|path| remove_file(path)).collect();
+
+        assert_eq!(plan(options, &source, &destination, &[]), expected);
+    }
+
+    #[test]
+    fn destination_only_directory_is_removed_as_a_whole() {
+        let source = dir([("a", file(60))]);
+        let destination = dir([("a", file(60)), ("gone", dir([("x", file(60))]))]);
+
+        assert_eq!(
+            plan(DEL, &source, &destination, &[]),
+            [remove_dir("/dst/gone")]
+        );
+        assert_eq!(plan(KEEP, &source, &destination, &[]), []);
+    }
+
+    #[rstest]
+    #[case::excluded_file_survives_del(DEL, &["/dst/gone/y"])]
+    #[case::delete_excluded_takes_the_whole_directory(DEL_BOTH, &[])]
+    fn destination_only_directory_holding_an_excluded_file(
+        #[case] options: RemovalOptions,
+        #[case] expected_files: &[&str],
+    ) {
+        let source = dir([("a", file(60))]);
+        let destination = dir([
+            ("a", file(60)),
+            ("gone", dir([("keep.tmp", file(60)), ("y", file(60))])),
+        ]);
+        let expected: Vec<Removal> = if expected_files.is_empty() {
+            vec![remove_dir("/dst/gone")]
+        } else {
+            expected_files
+                .iter()
+                .map(|path| remove_file(path))
+                .collect()
+        };
+
+        assert_eq!(
+            plan(options, &source, &destination, &["/dst/gone/*.tmp"]),
+            expected
+        );
+    }
+
+    #[test]
+    fn delete_excluded_removes_excluded_files_but_not_their_siblings() {
+        let tree = dir([("sub", dir([("a", file(60)), ("old.tmp", file(60))]))]);
+
+        assert_eq!(
+            plan(DEL_EXCLUDED, &tree, &tree, &["/dst/sub/*.tmp"]),
+            [remove_file("/dst/sub/old.tmp")]
+        );
+        assert_eq!(plan(KEEP, &tree, &tree, &["/dst/sub/*.tmp"]), []);
+    }
+
+    #[test]
+    fn del_with_delete_excluded_removes_each_file_once() {
+        let source = dir([("a", file(60))]);
+        let destination = dir([("a", file(60)), ("old.tmp", file(60))]);
+
+        assert_eq!(
+            plan(DEL_BOTH, &source, &destination, &["/dst/*.tmp"]),
+            [remove_file("/dst/old.tmp")]
+        );
+    }
+
+    #[test]
+    fn excluded_directory_is_removed_whole_with_delete_excluded() {
+        let tree = dir([("cache", dir([("x", file(60))]))]);
+
+        assert_eq!(
+            plan(DEL_EXCLUDED, &tree, &tree, &["/dst/cache"]),
+            [remove_dir("/dst/cache")]
+        );
+    }
+
+    #[test]
+    fn type_conflicts_remove_the_destination_entry() {
+        let source = dir([("x", file(60)), ("y", dir([("z", file(60))]))]);
+        let destination = dir([("x", dir([("inner", file(60))])), ("y", file(60))]);
+
+        assert_eq!(
+            plan(KEEP, &source, &destination, &[]),
+            [remove_dir("/dst/x"), remove_file("/dst/y")]
+        );
     }
 }

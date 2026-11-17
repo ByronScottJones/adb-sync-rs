@@ -4,17 +4,30 @@ use crate::fs::{FileKind, FileStat, FileSystem};
 use crate::tree::Metadata;
 use filetime::{FileTime, set_file_times};
 use std::cell::RefCell;
+use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+/// The local computer's filesystem.
 pub struct LocalFileSystem {
     adb: Arc<dyn AdbBackend + Send + Sync>,
     skip_permission_denied: bool,
     skipped: RefCell<Vec<String>>,
 }
 
+impl fmt::Debug for LocalFileSystem {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("LocalFileSystem")
+            .field("skip_permission_denied", &self.skip_permission_denied)
+            .finish_non_exhaustive()
+    }
+}
+
 impl LocalFileSystem {
+    /// Creates a local filesystem that transfers files through `adb`.
+    #[must_use]
     pub fn new(adb: Arc<dyn AdbBackend + Send + Sync>, skip_permission_denied: bool) -> Self {
         Self {
             adb,
@@ -27,7 +40,7 @@ impl LocalFileSystem {
         PathBuf::from(path)
     }
 
-    fn stat_from_metadata(metadata: fs::Metadata) -> FileStat {
+    fn stat_from_metadata(metadata: &fs::Metadata) -> FileStat {
         let file_type = metadata.file_type();
         let kind = if file_type.is_file() {
             FileKind::Regular
@@ -40,7 +53,7 @@ impl LocalFileSystem {
         };
         FileStat {
             kind,
-            metadata: Metadata::rounded_to_minute(atime(&metadata), mtime(&metadata)),
+            metadata: Metadata::rounded_to_minute(atime(metadata), mtime(metadata)),
         }
     }
 }
@@ -74,7 +87,7 @@ impl FileSystem for LocalFileSystem {
 
     fn lstat(&self, path: &str) -> Result<FileStat> {
         fs::symlink_metadata(Self::path(path))
-            .map(Self::stat_from_metadata)
+            .map(|metadata| Self::stat_from_metadata(&metadata))
             .map_err(|error| Error::local(path, error))
     }
 
@@ -85,7 +98,7 @@ impl FileSystem for LocalFileSystem {
             let name = entry.file_name().to_string_lossy().into_owned();
             let entry_path = entry.path();
             let stat = fs::symlink_metadata(&entry_path)
-                .map(Self::stat_from_metadata)
+                .map(|metadata| Self::stat_from_metadata(&metadata))
                 .map_err(|error| Error::local(entry_path, error))?;
             entries.push((name, stat));
         }
@@ -162,7 +175,7 @@ fn mtime(metadata: &fs::Metadata) -> i64 {
         .modified()
         .ok()
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|duration| duration.as_secs() as i64)
+        .and_then(|duration| i64::try_from(duration.as_secs()).ok())
         .unwrap_or_default()
 }
 
@@ -171,11 +184,10 @@ fn normalize_local(path: &str) -> String {
     let absolute = Path::new(path).is_absolute();
     for component in Path::new(path).components() {
         match component {
-            std::path::Component::CurDir => {}
+            std::path::Component::CurDir | std::path::Component::RootDir => {}
             std::path::Component::ParentDir => {
                 components.pop();
             }
-            std::path::Component::RootDir => {}
             value => components.push(value.as_os_str().to_string_lossy().into_owned()),
         }
     }

@@ -2,6 +2,11 @@ use crate::cli::LoggingArgs;
 use crate::error::{Error, Result};
 use tracing_subscriber::EnvFilter;
 
+/// Installs the global `tracing` subscriber for the selected verbosity.
+///
+/// # Errors
+///
+/// Returns an error when a global subscriber is already installed.
 pub fn init(args: &LoggingArgs) -> Result<()> {
     let level = if args.quiet >= 4 {
         "off"

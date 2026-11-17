@@ -1,0 +1,483 @@
+# ENGINEERING: adb-sync-rs
+
+- Status: active development, pre-1.0
+- Last reviewed against the code: 2026-11-17T22:14:00Z
+- Base branch: `main`
+- Audience: engineers and agents who must understand, rebuild, or extend the
+  project without having seen the code.
+
+This is the primary specification. It describes the system as it is now.
+History belongs in [`CHANGELOG.md`](CHANGELOG.md) and unfinished work in
+[`HANDOFF.md`](HANDOFF.md). Where the code does not yet meet a requirement, the
+requirement carries a stated exception that points to a `HANDOFF.md` item.
+
+## 1. Overview
+
+`adbsync` is an rsync-like command line tool that synchronizes a directory tree
+or a single file between a local computer and an Android device over the
+Android Debug Bridge (ADB). It is the Rust v2 of Better ADB Sync and keeps the
+`adbsync push` and `adbsync pull` workflow, with safer defaults, a typed
+internal model, and a testable planner.
+
+Scope:
+
+- One-way sync in either direction (push or pull).
+- Copy of new and newer files, with optional deletion of destination-only
+  content and of excluded content.
+- Two ADB transports: the Android Platform-Tools `adb` executable (external)
+  and the native `adb_client` crate (USB and Wi-Fi).
+
+Non-goals:
+
+- Two-way merge or conflict resolution.
+- Content hashing or delta transfer; comparison uses modification time only.
+- Device pairing, ADB server management, or rooting.
+- Operating as a long-running service. Telemetry export (OpenTelemetry) is out
+  of scope (see decision DEC-4).
+
+## 2. Requirements
+
+### Functional
+
+- REQ-CLI-1: The program MUST provide the subcommands `push LOCAL ANDROID` and
+  `pull ANDROID LOCAL`.
+- REQ-PLAN-1: The planner MUST be pure: given two trees and options it returns
+  a `Diff` without touching a filesystem, subprocess, or the network.
+- REQ-PLAN-2: A file MUST be copied only when it is absent at the destination
+  or its source `mtime` is strictly greater than the destination `mtime`.
+- REQ-PLAN-3: Timestamps MUST be compared at minute resolution.
+- REQ-PLAN-4: Symbolic links MUST be ignored with a warning unless
+  `--copy-links` is given.
+- REQ-SAFE-1: When a source file would replace a destination directory, or the
+  reverse, the program MUST refuse with `RefuseOverwrite` unless `--force` or
+  `--dry-run` is given.
+- REQ-SAFE-2: Destination-only content MUST be removed only with `--del`, and
+  excluded destination content only with `--delete-excluded`.
+- REQ-SAFE-3: The program MUST refuse a destination that is a symbolic link.
+- REQ-SAFE-4: With `--dry-run` the program MUST NOT modify either side.
+- REQ-SAFE-5: The program MUST remove only the entries that section 5.5 lists.
+  A directory that exists on both sides MUST NOT be removed as a whole, and no
+  entry is removed twice.
+- REQ-EXC-1: `--exclude` patterns MUST be resolved against the destination
+  root and matched with the fnmatch-style rules in section 5.3.
+- REQ-ADB-1: The program MUST support the backends `external`, `native`, and
+  `auto`, and the transports `auto`, `usb`, and `wifi`.
+- REQ-ADB-2: With `auto`, a failed native operation MUST fall back to the
+  external backend unless `--no-adb-fallback` is given.
+- REQ-CFG-1: ADB settings MUST be readable from a TOML file; command line
+  values MUST override file values.
+- REQ-LOG-1: Diagnostic output MUST go through `tracing`, with levels
+  selectable from the command line.
+
+### Non-functional
+
+- REQ-NFR-1 (safety): Behavior is conservative by default; destructive
+  behavior requires an explicit flag.
+- REQ-NFR-2 (security): Android paths MUST be passed to `adb shell` quoted so
+  that file names cannot inject commands. Exception: only the native backend
+  quotes (`shell_join`). The external backend passes the arguments to
+  `adb shell` unquoted, so a name with spaces or shell metacharacters is
+  re-parsed by the device shell. Tracked as HANDOFF item H-8.
+- REQ-NFR-3 (compatibility): Edition 2024; builds on stable Rust. macOS,
+  Linux, and Windows are targets for the external backend.
+- REQ-NFR-4 (privacy): No telemetry is sent. No credentials are stored by the
+  program; the native backend reads the ADB private key from the path given.
+
+## 3. External interfaces
+
+### 3.1 Command line
+
+`adbsync [OPTIONS] <push|pull> <ARGS>`
+
+| Option | Meaning | Default |
+| --- | --- | --- |
+| `-n`, `--dry-run` | Plan and log; change nothing | off |
+| `-L`, `--copy-links` | Follow symbolic links | off |
+| `--exclude PATTERN` | Exclude pattern, repeatable | none |
+| `--exclude-from FILE` | One pattern per non-empty line, repeatable | none |
+| `--del` | Delete destination-only content | off |
+| `--delete-excluded` | Delete excluded content at the destination | off |
+| `--force` | Allow file/directory type overwrite | off |
+| `--show-progress` | Pass progress through (external backend only) | off |
+| `--skip-permission-denied` | Skip unreadable directories with a warning | off |
+| `--config PATH` | Config file | discovery (3.3) |
+| `--adb-backend` | `external`, `native`, `auto` | `external` |
+| `--adb-transport` | `auto`, `usb`, `wifi` | `auto` |
+| `--adb-address HOST:PORT` | Wi-Fi device address | none |
+| `--adb-private-key PATH` | ADB key for the native backend | none |
+| `--adb-usb-vendor-id`, `--adb-usb-product-id` | USB ids, decimal or `0x` hex; MUST be given together | none |
+| `--no-adb-fallback` | Disable native-to-external fallback | fallback on |
+| `--adb-encoding NAME` | Encoding of `adb` output | `UTF-8` |
+| `--adb-bin PATH` | External `adb` executable | discovery (3.4) |
+| `--adb-flag FLAG` | Extra `adb` flag without the dash, repeatable | none |
+| `--adb-option OPT VALUE` | Extra `adb` option and value, repeatable | none |
+| `-v`, `--verbose` | Debug logging | off |
+| `-q`, `--quiet` | Less logging; repeat for less (see 3.5) | off |
+| `--no-color` | Disable ANSI color in logs | color on |
+| `-V`, `--version`, `-h`, `--help` | Standard clap output | |
+
+`-v`, `-q`, and `--no-color` are one mutually exclusive group in the current
+code. Exception: this prevents `--no-color -v`; tracked as HANDOFF item H-6.
+
+### 3.2 Exit codes and streams
+
+- Exit 0: success.
+- Exit 1: a runtime error. The message `error: <message>` is written to stderr.
+- Exit 2: a usage error reported by clap.
+- Log output from `tracing` is written to stdout (the `tracing-subscriber`
+  default writer). Exception: guidance prefers stderr for diagnostics; tracked
+  as HANDOFF item H-6.
+
+### 3.3 Configuration file
+
+TOML, with unknown keys rejected. All keys are under `[adb]`, kebab-case:
+`backend`, `transport`, `address`, `private-key`, `usb-vendor-id`,
+`usb-product-id`, `fallback-external`, `external-bin`, `external-flags`,
+`external-options` (array of `[option, value]` pairs), `encoding`.
+
+Discovery order, first existing file wins, when `--config` is absent:
+
+1. `adbsync.toml` in the working directory.
+2. `.adbsync.toml` in the working directory.
+3. `$XDG_CONFIG_HOME/adb-sync-rs/config.toml`; otherwise `%APPDATA%` (or
+   `%USERPROFILE%`) `\adb-sync-rs\config.toml` on Windows; otherwise
+   `$HOME/.config/adb-sync-rs/config.toml`.
+
+An explicit `--config` path that cannot be read is an error. Exception: the
+layout does not yet follow `agents/configuration.md` (no environment-variable
+layer, no environment-specific file, no default-file generator); tracked as
+HANDOFF item H-5, with decision DEC-3 governing the migration.
+
+Merge rules: CLI scalars override file scalars; `external-flags` and
+`external-options` are additive, file values first, then CLI values.
+
+### 3.4 Environment variables
+
+- `ADB`: path to the `adb` executable.
+- `ANDROID_HOME`: root of the Android SDK; `platform-tools/adb` is tried.
+- `PATH`: searched for `adb` (`adb.exe` on Windows).
+- `XDG_CONFIG_HOME`, `HOME`, `APPDATA`, `USERPROFILE`: config discovery.
+
+`adb` is located in the order: `--adb-bin` or config `external-bin`, then `ADB`,
+then `ANDROID_HOME`, then `PATH`. If none exists the error is
+`adb executable not found; set --adb-bin or ADB`.
+
+### 3.5 Logging levels
+
+| Flags | `tracing` level |
+| --- | --- |
+| none | `info` |
+| `-v` | `debug` |
+| `-q` | `warn` |
+| `-qq`, `-qqq` | `error` |
+| `-qqqq` or more | `off` |
+
+Exception: DEC-2 requires named levels (none, minimal, verbose); not yet
+implemented, tracked as HANDOFF item H-6.
+
+## 4. Data
+
+- Trees are `TreeNode::File(Metadata)` or
+  `TreeNode::Directory { metadata, children }`, with children in a sorted map
+  keyed by name.
+- `Metadata` holds `atime` and `mtime` as Unix seconds, each rounded down to a
+  multiple of 60.
+- Android metadata comes from `ls -lab` and `ls -ladb` output, parsed by
+  `src/adb/parser.rs`. Android `ls` prints minute resolution. Pre-1970
+  timestamps are supported. Escaped names such as `a\ file.txt` are unescaped.
+  Lines `total N` are skipped. Messages `No such file or directory`,
+  `Not a directory`, and `Permission denied` map to `NotFound`,
+  `NotADirectory`, and `PermissionDenied` I/O errors.
+- Android times are written with `touch -at <YYYYMMDDhhmm> -mt <YYYYMMDDhhmm>`
+  in UTC.
+- Android path separator is `/`; local paths use the platform separator.
+
+## 5. Behavior and algorithms
+
+### 5.1 Run sequence
+
+`sync::run` performs these steps in order:
+
+1. Build the ADB backend and test the connection.
+2. Pick source and destination filesystems from the direction.
+3. Adjust paths (5.2) and normalize them.
+4. Read the source tree. It MUST exist and yield content, otherwise
+   `source <path> has no syncable content`.
+5. Read the destination tree. A not-found destination is an empty tree.
+6. Log both trees at `info`.
+7. Resolve exclude patterns (5.3) and compute the `Diff` (5.4).
+8. Plan the removals (5.5) and execute them, honoring `--dry-run`; then copy
+   `diff.copy` (5.6).
+
+### 5.2 Destination path adjustment
+
+If the destination does not exist, paths are used as given. A destination that
+is a symbolic link is refused (REQ-SAFE-3). A destination that is a file is
+used as given. If the destination is a directory and the source is a regular
+file, or a directory without a trailing separator, the source base name is
+appended to the destination (rsync behavior). A source directory with a
+trailing separator syncs its contents into the destination.
+
+Worked example: `adbsync push ./Music /sdcard/` with `/sdcard/` existing syncs
+into `/sdcard/Music`. `adbsync push ./Music/ /sdcard/` syncs the contents of
+`Music` into `/sdcard/`.
+
+### 5.3 Exclude patterns
+
+Each pattern is joined to the destination root (when the source is a
+directory) or concatenated to the destination path (when the source is a file),
+then normalized. A candidate matches when the whole destination path matches:
+
+- `*` matches any sequence, including `/` and empty.
+- `?` matches exactly one character.
+- `[abc]` matches one listed character; `[!abc]` matches one not listed.
+  There are no ranges. An unterminated `[` matches a literal `[`.
+- Any other character matches itself.
+
+A matched path is not copied or deleted by default. Matching is applied
+recursively, including when the destination directory does not exist yet.
+
+### 5.4 Tree diff
+
+`diff_trees(source, destination, ...)` returns `Diff` with five independent
+trees: `delete`, `copy`, `excluded_source`, `unaccounted_destination`,
+`excluded_destination`. For each node pair:
+
+| Source | Destination | Result |
+| --- | --- | --- |
+| excluded path | any | `excluded_source` and `excluded_destination`; destination is also `unaccounted_destination` when the source is absent |
+| none | none | empty |
+| none | file or directory | `unaccounted_destination` (directories recurse) |
+| file | none | `copy` |
+| directory | none | `copy` of every child that is not excluded |
+| file | file | when source `mtime` > destination `mtime`: `delete` destination and `copy` source; otherwise empty |
+| file | directory | `RefuseOverwrite` error when overwrite is refused; otherwise `delete` and `copy` |
+| directory | file | `RefuseOverwrite` error when overwrite is refused; otherwise `delete` and `copy` |
+| directory | directory | merge of children, source names first, then destination-only names; a directory is included in a result only when it has children |
+
+Overwrite is refused when neither `--dry-run` nor `--force` is set.
+
+Worked example: the source directory holds `a.txt` (mtime 120) and `b.txt`
+(mtime 60). The destination directory holds `a.txt` (mtime 60) and `c.txt`.
+The result is:
+
+- `a.txt`: source is newer, so it is in `delete` and in `copy`.
+- `b.txt`: absent at the destination, so it is in `copy` only.
+- `c.txt`: absent from the source, so it is in `unaccounted_destination`. It
+  is removed only when `--del` is given.
+
+### 5.5 Removal planning
+
+Removals are planned from the full destination tree, the source tree, and the
+exclude patterns, not from the `Diff` trees (which describe what differs, and
+list directories that are only containers for entries). `remove(source,
+destination)` walks both trees together and produces an ordered list of files
+and directories to remove. A directory is listed only when all of it is to go.
+
+For a destination node whose path matches an exclude pattern: with
+`--delete-excluded` list the whole node, otherwise keep it and stop. For every
+other node:
+
+| Source | Destination | Listed |
+| --- | --- | --- |
+| none | file | the file, with `--del` |
+| none | directory | see below |
+| file | file | the destination file, when the source `mtime` is greater |
+| file | directory | the whole directory (a type overwrite) |
+| directory | file | the file (a type overwrite) |
+| directory | directory | nothing for the directory; walk its children |
+
+A destination-only directory is listed as a whole with `--del` when it holds
+no excluded entry or `--delete-excluded` is set. Otherwise, with `--del` or
+(`--delete-excluded` and the directory holds an excluded entry), it is kept and
+its children are walked, so excluded content and anything else to keep survive.
+
+Worked example: the destination holds `sub/a.txt` (also in the source,
+unchanged), `sub/old.tmp`, and the exclude pattern is `*.tmp`. With
+`--delete-excluded` only `sub/old.tmp` is listed. With `--del` and
+`--delete-excluded` together, a destination-only `old.tmp` is listed once.
+
+### 5.6 Copy
+
+`copy_tree` creates directories with `make_dirs`, then transfers each file with
+`adb push` (push) or `adb pull` (pull), then sets the destination times from
+the source metadata so the next run sees equal minute-resolution times.
+
+### 5.7 Permission denied
+
+With `--skip-permission-denied`, a directory that cannot be listed is recorded,
+logged at `warn`, and treated as absent. Without it, the error aborts the run.
+
+## 6. Architecture
+
+Three boundaries: configuration, a pure planner, and side-effecting adapters.
+The planner does not depend on subprocesses, filesystems, or the network.
+
+| File | Purpose |
+| --- | --- |
+| `src/main.rs` | Parse CLI, initialize logging, run sync, map errors to exit 1 |
+| `src/lib.rs` | Library root exposing the modules |
+| `src/cli.rs` | `clap` definitions, config merge, `Config` construction |
+| `src/config_file.rs` | TOML config structures and discovery |
+| `src/sync.rs` | Run sequence, tree diff, exclude matching, execution |
+| `src/tree.rs` | `TreeNode`, `Metadata`, tree logging |
+| `src/fs/mod.rs` | `FileSystem` trait and shared tree traversal |
+| `src/fs/local.rs` | Local filesystem adapter |
+| `src/fs/android.rs` | Android adapter over `AdbBackend` using `ls`, `rm`, `mkdir`, `touch` |
+| `src/adb/mod.rs` | `AdbBackend` trait, external, native, and fallback backends, adb discovery |
+| `src/adb/parser.rs` | Android `ls` output parser |
+| `src/error.rs` | `Error` type and `Result` alias |
+| `src/logging.rs` | `tracing` subscriber setup |
+| `tests/cli.rs` | Integration tests that run the binary against the fake `adb` |
+| `tests/spec.rs` | Tests that keep this specification true |
+| `tests/docs.rs` | Tests that keep `HANDOFF.md` and `CHANGELOG.md` free of git-derived facts |
+| `tests/fixtures/fake-adb` | Python fake `adb`: maps device paths into a directory, logs calls |
+| `.github/workflows/ci.yml` | CI, manual by default |
+| `scripts/githooks/pre-commit` | Pre-commit hook: fmt, clippy, deny, tests |
+
+Key types: `Cli` and `Config` (options), `AdbRuntimeConfig` (backend options),
+`AdbBackend` (`test_connection`, `shell_lines`, `push`, `pull`), `FileSystem`,
+`TreeNode`, `Diff`.
+
+The native backend opens a new device connection per operation, so the backend
+trait stays immutable and shareable. `--show-progress` has no effect on the
+native backend because `adb_client` exposes no progress callback.
+
+## 7. Security and privacy model
+
+- Untrusted inputs: file names reported by the device, paths from the command
+  line, config files, and `adb` output.
+- Trust boundary: the local machine trusts the `adb` executable it runs and the
+  device it connects to.
+- Mitigations: paths sent to `adb shell` are quoted by the native backend only
+  (REQ-NFR-2, exception H-8); the planner
+  refuses type overwrites and symlink destinations; destructive behavior needs
+  explicit flags; `--dry-run` is available everywhere.
+- No secrets are logged. Config values are not echoed in errors beyond the file
+  path.
+- Supply chain: `Cargo.lock` is committed and `deny.toml` sets the policy
+  (advisories, licenses, bans, sources). Two advisories are accepted with an
+  owner and a review date of 2027-02-17: RUSTSEC-2023-0071 (`rsa` 0.9.x, used
+  by `adb_client` to sign the ADB auth token with the user's own key; no fixed
+  stable release) and RUSTSEC-2026-0543 (`chrono` unmaintained; also required
+  by `adb_client`). See DEC-6.
+
+## 8. Error handling and logging
+
+All fallible functions return `error::Result`. The `Error` variants and their
+messages:
+
+| Variant | Message |
+| --- | --- |
+| `Fs` | `{side} path {path:?}: {source}` |
+| `AdbCommand` | `adb command failed: {command}` |
+| `AdbParse` | `adb shell returned an unexpected line: {line}` |
+| `AdbNotFound` | `adb executable not found; set --adb-bin or ADB` |
+| `AdbConfig` | `invalid adb configuration: {message}` |
+| `NativeAdb` | `native adb backend failed: {message}` |
+| `ConfigRead`, `ConfigParse` | `failed to read config {path:?}: ...`, `failed to parse config {path:?}: ...` |
+| `RefuseOverwrite` | `refusing to overwrite {kind} {dest} with {kind} {src}; use --force if this is intended` |
+| `DestinationSymlink` | `destination is a symlink: {path}; refusing because the target behavior is ambiguous` |
+| `InvalidExcludePattern`, `Encoding`, `Message`, `Io` | as named |
+
+Every error is fatal and ends the run with exit 1. A failed native operation
+with fallback enabled is logged at `warn` and retried on the external backend.
+
+## 9. Technology and dependencies
+
+Rust 2024 edition on stable. The minimum supported version is `rust-version`
+1.98 in `Cargo.toml`; `rust-toolchain.toml` selects the same channel and the CI
+workflow (H-4) MUST agree with both. Formatting follows `rustfmt.toml`. Lints
+are set in the `[lints]` tables of `Cargo.toml`: `clippy::all` and
+`clippy::pedantic` plus the restriction lints of `agents/rust_style_guide.md`.
+`clippy.toml` allows `unwrap` and `expect` in tests only. A suppressed lint
+uses `#[expect(..., reason = "...")]`.
+
+| Crate | Version | Reason |
+| --- | --- | --- |
+| `adb_client` | 3.2.3 (`usb` feature, no defaults); 4.0.0 builds with no code change but fixes no advisory, so it is not adopted | Native ADB over USB and TCP |
+| `chrono` | 0.4 (`std`) | Android timestamp parse and format |
+| `clap` | 4.5 (`derive`) | Command line parsing |
+| `encoding_rs` | 0.8 | Decode `adb` output in non-UTF-8 encodings |
+| `filetime` | 0.2 | Set local file times |
+| `regex` | 1.11 | Parse `ls` and daemon messages |
+| `serde` | 1.0 (`derive`) | Config deserialization |
+| `thiserror` | 2.0 | Error type |
+| `toml` | 0.9 | Config parsing |
+| `tracing`, `tracing-subscriber` | 0.1, 0.3 (`env-filter`) | Logging |
+| `assert_cmd`, `predicates`, `rstest`, `tempfile` | 2.0, 3.1, 0.28, 3.14 | Dev only: run the binary in integration tests, match output, parameterize cases, make temporary directories |
+
+License: Apache-2.0 (decision DEC-1).
+
+## 10. Build, run, test, and release
+
+- Build: `cargo build` or `make build`; release: `make release`.
+- Required pipeline (also `make check` for the first three):
+
+  ```sh
+  cargo fmt --all -- --check
+  cargo clippy --workspace --all-targets --all-features -- -D warnings
+  cargo test --workspace --all-targets --all-features
+  cargo test --workspace --doc --all-features
+  cargo deny check
+  ```
+
+- Task runner: the `Makefile`. Its restructuring to the standard layout is
+  HANDOFF item H-3.
+- CI: `.github/workflows/ci.yml` runs the pipeline on Linux and macOS and
+  `cargo deny check`. It runs only when started by hand, or when the repository
+  variable `AUTO_CI` is `true`. Its Rust toolchain MUST equal
+  `rust-toolchain.toml`.
+- Pre-commit hook: `scripts/githooks/pre-commit`. Install with
+  `git config core.hooksPath scripts/githooks`.
+- Integration tests are Unix-only and need `python3` for the fake `adb`.
+- Pinned tool versions: the Rust channel is pinned (see section 9).
+  `cargo-deny` and `cargo-cyclonedx` pins arrive with H-3 and H-4.
+
+## 11. Verification plan
+
+| Requirement | Verification | Status |
+| --- | --- | --- |
+| REQ-PLAN-1..4, REQ-SAFE-1, REQ-EXC-1 | Unit tests in `src/sync.rs` with fake filesystems | Present |
+| REQ-ADB-1, REQ-CFG-1 | Unit tests in `src/cli.rs` and `src/config_file.rs` | Partial |
+| Android `ls` parsing | Unit tests in `src/adb/parser.rs` | Present |
+| REQ-SAFE-1..5, REQ-PLAN-2, REQ-PLAN-4, REQ-EXC-1, REQ-ADB-2, exit codes | Integration tests in `tests/cli.rs` with the fake `adb`; removal planner unit tests in `src/sync.rs` | Present |
+| Behavior on a real device | Manual procedure in `docs/developer-guide.md` | Manual only |
+| Specification matches code | `tests/spec.rs`: dependency table, `rust-version`, CI toolchain, command line table, error messages, requirement IDs; the section 5.4 worked example is a unit test | Present |
+| `HANDOFF.md` and `CHANGELOG.md` hold no commit ids, pull request numbers, or merge state, and carry timestamps | `tests/docs.rs` | Present |
+
+Realistic validation: run the manual device procedure against a disposable
+path, with `--dry-run` first. Results of each run are recorded in
+`CHANGELOG.md`. Required coverage: every requirement above has at least one
+test, and each unhappy path of the planner is covered.
+
+## 12. Decisions
+
+- DEC-1 (License): Apache-2.0 is kept. Context: the global default is MIT.
+  Choice: keep the existing license by owner decision on 2026-11-17.
+  Alternatives: relicense to MIT. Consequence: the `deny.toml` allow list and
+  README state Apache-2.0.
+- DEC-2 (Logging): `tracing` stays the logging layer, with named verbosity
+  levels `none`, `minimal`, and `verbose` added (owner decision, 2026-11-17).
+  Alternative: replace with OpenTelemetry. Consequence: the current `-q`/`-v`
+  counts stay until the named levels are implemented (H-6).
+- DEC-3 (Config layout): Follow `agents/configuration.md`: six-level
+  precedence, `adbsync_config*.toml` names, platform paths, `ADBSYNC_*`
+  environment variables, and a default-file generator. The current file names
+  stay as deprecated fallbacks for one release (owner decision, 2026-11-17).
+  Consequence: a migration note is needed in the release notes (H-5).
+- DEC-4 (Telemetry): No OpenTelemetry export. Rationale: `adbsync` is a
+  short-lived CLI, so `observability.md` for services is applied only to its
+  local-logging and privacy rules. Alternative: `tracing-opentelemetry`.
+- DEC-5 (Terminal UI): A TUI for selecting files and folders and monitoring
+  transfers is planned as the last phase (H-7). It will be built on the same
+  planner and `AdbBackend`, so the CLI and TUI share behavior. Library:
+  `ratatui` with `crossterm` (owner decision, 2026-11-17). Alternative:
+  `cursive`.
+- DEC-6 (Accepted advisories): RUSTSEC-2023-0071 and RUSTSEC-2026-0543 are
+  ignored in `deny.toml` until 2027-02-17. Context: both come through
+  `adb_client`, which still uses them in 4.0.0, and neither has a fixed
+  release. Rationale: `adbsync` is a local CLI that signs only with the user's
+  own key. Alternatives: drop the native backend, or fork `adb_client`.
+  Consequence: re-check by the review date, and remove the entries when
+  `adb_client` moves to a fixed `rsa` and a maintained time library.

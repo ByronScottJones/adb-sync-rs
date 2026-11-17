@@ -76,6 +76,15 @@ cargo run -- --dry-run --del push ./src /sdcard/Download/adbsync-test
 - [Developer Guide](docs/developer-guide.md)
 - [AI Agent Guide](docs/ai-agent-guide.md)
 
+Project documents:
+
+- [ENGINEERING.md](ENGINEERING.md): the primary specification.
+- [HANDOFF.md](HANDOFF.md): outstanding work and where to resume.
+- [CHANGELOG.md](CHANGELOG.md): history of all work.
+- [AGENTS.md](AGENTS.md): guidance for coding agents.
+
+The project is licensed under Apache-2.0.
+
 ## Current Status
 
 Implemented and tested:
@@ -97,5 +106,6 @@ Known limitations:
 
 - Native backend transfer progress is not exposed by `adb_client`; use external
   `adb` if terminal progress is required.
-- Real-device tests are manual; there is no automated integration harness yet.
+- Real-device tests are manual. Automated integration tests run the binary against a
+  fake `adb` (Unix only, needs `python3`).
 - Output is functional but still verbose and intended for early validation.

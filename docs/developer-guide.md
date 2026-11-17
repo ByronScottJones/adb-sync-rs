@@ -1,5 +1,9 @@
 # Developer Guide
 
+The requirements and design rules live in [`ENGINEERING.md`](../ENGINEERING.md);
+this guide is the hands-on companion. Outstanding work is in
+[`HANDOFF.md`](../HANDOFF.md).
+
 ## Architecture
 
 The crate is split around three boundaries:
@@ -110,8 +114,22 @@ destination trees.
 Run:
 
 ```sh
-cargo test
-cargo clippy --all-targets -- -D warnings
+cargo test --workspace --all-targets --all-features
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo deny check
+```
+
+`make check` runs the first parts. Integration tests in `tests/cli.rs` run the
+real binary against `tests/fixtures/fake-adb`, a Python script that maps device
+paths into a temporary directory and logs every call. They are Unix-only and
+need `python3`. `tests/spec.rs` and `tests/docs.rs` keep `ENGINEERING.md`,
+`HANDOFF.md`, and `CHANGELOG.md` true; when one fails, fix whichever of the
+document or the code is wrong.
+
+Install the pre-commit hook (format, clippy, deny, tests) once per clone:
+
+```sh
+git config core.hooksPath scripts/githooks
 ```
 
 Or `make check` (fmt-check, clippy, test). Run `make help` for the full list
@@ -128,6 +146,8 @@ Current unit coverage includes:
 - Missing-destination directory exclude behavior.
 - Destination-only unaccounted files.
 - File-directory overwrite refusal.
+- Removal planning: what is removed for newer files, `--del`, `--delete-excluded`,
+  excluded content, and type conflicts.
 
 ## Manual Device Test
 

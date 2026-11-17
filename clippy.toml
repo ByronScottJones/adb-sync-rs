@@ -1,0 +1,3 @@
+# rust.md allows unwrap and expect in tests.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true

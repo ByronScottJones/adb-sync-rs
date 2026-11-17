@@ -1,0 +1,4 @@
+{
+  // Snapshots of ~/.agents are linted at their source, so they are not linted here.
+  "ignores": ["agents/**", "node_modules/**", "target/**"]
+}

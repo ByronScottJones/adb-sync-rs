@@ -25,6 +25,13 @@ pub struct AdbFileConfig {
     pub encoding: Option<String>,
 }
 
+/// Loads the config file named by `explicit_path`, or the first file found by
+/// discovery, or the defaults when there is none.
+///
+/// # Errors
+///
+/// Returns [`Error::ConfigRead`] when the file cannot be read and
+/// [`Error::ConfigParse`] when it is not valid configuration.
 pub fn load_config(explicit_path: Option<&Path>) -> Result<FileConfig> {
     let Some(path) = config_path(explicit_path) else {
         return Ok(FileConfig::default());

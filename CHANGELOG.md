@@ -1,0 +1,189 @@
+# CHANGELOG: adb-sync-rs
+
+Every unit of work, newest first, one entry per branch. Entries hold only what
+was known when the work was done; pull request numbers, merge times, and commit
+ids are not recorded here and come from git (`make changelog/status` once H-3
+in [`HANDOFF.md`](HANDOFF.md) lands). All timestamps are ISO 8601 UTC and mark
+when the entry was written.
+
+People: Byron Scott Jones (GitHub `ByronScottJones`; owner, author, reviewer,
+and merger). Git aliases: "Byron Scott Jones @ Elsevier" and the
+`byronjones-elsevier` noreply address.
+
+---
+
+## feat/tests-and-ci: integration tests, drift tests, CI, hook, and a removal fix
+
+- Branch: `feat/tests-and-ci`, base `main` (it was stacked on
+  `chore/rust-toolchain-and-lints` while that branch was open)
+- Entry written: 2026-11-17T22:15:08Z
+- Worked on by: Byron Scott Jones (owner, reviewer); Claude Sonnet 5.5, via
+  Claude Code (author)
+- What it did:
+  - Added a Python fake `adb` and 33 integration tests that run the binary
+    against it (push, pull, dry run, updates, `--del`, `--delete-excluded`,
+    excludes, type overwrites, symlinks, permissions, exit codes, config, and
+    fallback), plus `rstest` unit tests.
+  - **Fixed data loss.** Updating one newer file ran `rm -r` on the whole
+    destination directory and copied back only the changed file, so unchanged
+    siblings were deleted, in both push and pull. The same flaw let
+    `--delete-excluded` remove the synced siblings of an excluded file, let
+    `--del` remove excluded files inside a destination-only directory, and
+    made `--del` with `--delete-excluded` remove a file twice (an error on a
+    device). Removal is now planned by a pure function from the full trees, so
+    a directory that exists on both sides is never removed as a whole.
+    Versions before this change are affected.
+  - Added `tests/spec.rs` (the specification matches the dependency table,
+    `rust-version`, CI toolchain, command line options, error messages, and
+    requirement IDs) and `tests/docs.rs` (no commit ids, pull request numbers,
+    or merge state; timestamps present).
+  - Added `.github/workflows/ci.yml` from the standard snippet (manual by
+    default, Linux and macOS, toolchain 1.98) and `scripts/githooks/pre-commit`.
+- Spec and docs: `ENGINEERING.md` REQ-SAFE-5, section 5.5 (removal planning),
+  sections 5.1, 6, 9, 10, 11; README and developer guide.
+- Verification: `cargo fmt --check`, `cargo clippy -D warnings`, all tests,
+  and `cargo deny check` pass locally. Each drift test was shown to fail by
+  altering the specification (and, for `tests/docs.rs`, `HANDOFF.md`) once and
+  restoring it. The integration tests that exposed the bugs failed before the
+  fix and pass after. Not exercised: the CI workflow on GitHub, a real device
+  (the fake `adb` mimics `ls`, `rm`, `mkdir`, `touch`, `push`, and `pull`), and
+  Windows.
+- Review follow-up (2026-11-17T22:26:44Z): GitHub Copilot's review found three gaps, all
+  fixed. The pre-commit hook now also runs when the project documents,
+  `tests/`, the toolchain files, or the CI workflow are staged. Three pull
+  regression tests were added (they fail on the code before the fix, which
+  confirms pull was affected). The dependency drift test now also fails on a
+  stale row in the specification.
+- Notes: the fake `adb` also accepts a single quoted argument, ready for
+  `HANDOFF.md` H-8. The snippet's action pins were checked against GitHub and
+  all four commits exist.
+
+---
+
+## chore/rust-toolchain-and-lints: toolchain, lints, error handling, dependency policy
+
+- Branch: `chore/rust-toolchain-and-lints`, base `main` (it was stacked on
+  `chore/agent-guidance` while that branch was open)
+- Entry written: 2026-11-17T21:52:31Z
+- Worked on by: Byron Scott Jones (owner, reviewer); Claude Sonnet 5.5, via
+  Claude Code (author)
+- What it did:
+  - Added `rustfmt.toml`, `clippy.toml`, `rust-toolchain.toml` (channel 1.98),
+    `rust-version = "1.98"`, and the standard `[lints]` tables.
+  - Fixed every resulting finding with no behavior change: removed library
+    `unwrap` calls (regexes now build through one documented helper in
+    `LazyLock` statics), added `# Errors` and `# Panics` docs, `#[must_use]`,
+    and `Debug` implementations, merged identical match arms, and split the
+    long `run` and `diff_trees` functions (a private `DiffContext` carries the
+    shared settings; the public `diff_trees` signature is unchanged).
+  - Added `deny.toml`, updated the locked `rustls`, `rustls-webpki`, `rustix`,
+    and `chacha20` to clear their advisories, and recorded two advisories with
+    no available fix as time-boxed exceptions (DEC-6).
+  - Found that the external ADB backend does not quote arguments passed to
+    `adb shell`; recorded as an exception to REQ-NFR-2 and HANDOFF item H-8,
+    not changed here.
+  - Backfilled the changelog for the Makefile work and the asset files that
+    reached `main` while the previous phase was open.
+- Spec and docs: `ENGINEERING.md` sections 7, 9, 10, 12 (REQ-NFR-2 exception,
+  DEC-5 library choice, DEC-6); `HANDOFF.md` rebuilt for the remaining work.
+- Verification: `cargo fmt --all -- --check`, `cargo clippy --workspace
+  --all-targets --all-features -- -D warnings`, `cargo test --workspace
+  --all-targets --all-features` (20 tests, 4 added), `cargo test --workspace
+  --doc --all-features`, and `cargo deny check` all pass. Not exercised: a real
+  device, and the Windows-only code paths (not compiled on this host).
+- Notes: `adb_client` 4.0.0 compiles unchanged but still uses the flagged
+  `rsa` and `chrono`, so it was not adopted. `rustup` is not installed on this
+  host, so `rust-toolchain.toml` is not enforced locally.
+
+---
+
+## chore/agent-guidance: agent files, specification, handoff, and changelog
+
+- Branch: `chore/agent-guidance`, base `main`
+- Entry written: 2026-11-17T21:42:42Z
+- Worked on by: Byron Scott Jones (owner, reviewer); Claude Sonnet 5.5, via
+  Claude Code (author of the review and these documents)
+- What it did:
+  - Reviewed the project against `~/.agents` and produced a five-phase plan,
+    plus a sixth phase for a terminal UI.
+  - Added `AGENTS.md` and an `agents/` folder with project snapshots of the
+    relevant topic files and the Rust snippets.
+  - Added `ENGINEERING.md` (primary specification), `HANDOFF.md`, and this
+    file, with backfilled history below.
+  - Added `.markdownlint.json`, linked the new documents from `README.md`, and
+    updated the guides in `docs/` to route to them.
+- Spec and docs: `ENGINEERING.md` created (all sections; REQ-CLI-1 through
+  REQ-NFR-4; DEC-1 through DEC-5).
+- Verification: Markdown linted with `markdownlint-cli2`. Two claims in the
+  specification were checked against the built binary (`--no-color -v` is
+  rejected with exit 2; the version string). No Rust code changed, so the build
+  and tests were not re-run for this change.
+- Notes: The baseline found `clippy -D warnings` failing and `cargo deny check`
+  failing; see `HANDOFF.md` H-1 and H-2. Rust tests could not be linked in the
+  agent sandbox and are unverified.
+
+---
+
+## add-makefile-support: Makefile task runner (backfilled)
+
+- Branch: `add-makefile-support`, base `main`
+- Backfilled on 2026-11-17T21:52:31Z from repository history.
+- Worked on by: Byron Scott Jones (author, reviewer, merger); Claude Sonnet 5,
+  via Claude Code (named in the commit trailer; exact model version as
+  recorded there)
+- What it did: added a `Makefile` that wraps the cargo workflow (`build`,
+  `release`, `test`, `fmt`, `clippy`, `check`, `install`, and others) with a
+  self-documenting `make help`, and pointed the README and developer guide at
+  it.
+- Spec and docs: README and `docs/developer-guide.md`.
+- Verification: not recorded.
+- Notes: the Makefile does not yet follow the standard layout; see
+  `HANDOFF.md` H-3.
+
+---
+
+## assets: architecture diagram (backfilled, direct to `main`)
+
+- Branch: committed directly to `main`
+- Backfilled on 2026-11-17T21:52:31Z from repository history.
+- Worked on by: Byron Scott Jones (author)
+- What it did: added `assets/architecture-diagram.png` and an `assets/README.md`
+  describing it.
+- Spec and docs: none.
+- Verification: not applicable.
+- Notes: the diagram is not yet reflected in `ENGINEERING.md`; check it against
+  section 6 when the architecture next changes.
+
+---
+
+## add-adb-client: native ADB backend and documentation (backfilled)
+
+- Branch: `add-adb-client`, base `main`
+- Backfilled on 2026-11-17T21:42:42Z from repository history; the original
+  work was not recorded at the time, so details are summarized from the commit
+  messages.
+- Worked on by: Byron Scott Jones (author, reviewer, merger); an AI agent (not
+  recorded); Copilot Autofix (two review-suggested fixes, shown by commit
+  trailers)
+- What it did: added the native `adb_client` backend (USB and Wi-Fi) with
+  external fallback; documented backing up Android shared storage; replaced
+  hard-coded device addresses in examples with placeholders; applied two
+  automated pull request review fixes.
+- Spec and docs: README and the three guides in `docs/`.
+- Verification: not recorded. The README states a live wireless-ADB smoke test
+  covered push, pull, excludes, and scoped `--del`.
+- Notes: none.
+
+---
+
+## initial-implementation: first Rust adbsync (backfilled, direct to `main`)
+
+- Branch: committed directly to `main`
+- Backfilled on 2026-11-17T21:42:42Z from repository history.
+- Worked on by: Byron Scott Jones (author); an AI agent (not recorded)
+- What it did: created the crate with the CLI, local and Android filesystem
+  adapters, the external ADB backend, the Android `ls` parser, the typed sync
+  tree, the pure sync planner, and unit tests.
+- Spec and docs: README and the guides in `docs/`.
+- Verification: not recorded.
+- Notes: none.

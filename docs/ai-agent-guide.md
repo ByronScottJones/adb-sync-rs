@@ -2,6 +2,11 @@
 
 This guide is for coding agents working on this Rust implementation.
 
+Start with [`AGENTS.md`](../AGENTS.md), then [`ENGINEERING.md`](../ENGINEERING.md),
+[`HANDOFF.md`](../HANDOFF.md), and the newest entries of
+[`CHANGELOG.md`](../CHANGELOG.md). This guide adds task-specific notes; the
+specification wins when they disagree.
+
 ## Mission
 
 Preserve the project goal: a safer Rust v2 of Better ADB Sync with familiar
