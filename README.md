@@ -97,5 +97,6 @@ Known limitations:
 
 - Native backend transfer progress is not exposed by `adb_client`; use external
   `adb` if terminal progress is required.
-- Real-device tests are manual; there is no automated integration harness yet.
+- Real-device tests are manual. Automated integration tests run the binary against a
+  fake `adb` (Unix only, needs `python3`).
 - Output is functional but still verbose and intended for early validation.

@@ -1,7 +1,7 @@
 # ENGINEERING: adb-sync-rs
 
 - Status: active development, pre-1.0
-- Last reviewed against the code: 2026-11-17T21:52:31Z
+- Last reviewed against the code: 2026-11-17T22:14:00Z
 - Base branch: `main`
 - Audience: engineers and agents who must understand, rebuild, or extend the
   project without having seen the code.
@@ -55,6 +55,9 @@ Non-goals:
   excluded destination content only with `--delete-excluded`.
 - REQ-SAFE-3: The program MUST refuse a destination that is a symbolic link.
 - REQ-SAFE-4: With `--dry-run` the program MUST NOT modify either side.
+- REQ-SAFE-5: The program MUST remove only the entries that section 5.5 lists.
+  A directory that exists on both sides MUST NOT be removed as a whole, and no
+  entry is removed twice.
 - REQ-EXC-1: `--exclude` patterns MUST be resolved against the destination
   root and matched with the fnmatch-style rules in section 5.3.
 - REQ-ADB-1: The program MUST support the backends `external`, `native`, and
@@ -203,10 +206,8 @@ implemented, tracked as HANDOFF item H-6.
 5. Read the destination tree. A not-found destination is an empty tree.
 6. Log both trees at `info`.
 7. Resolve exclude patterns (5.3) and compute the `Diff` (5.4).
-8. Execute, honoring `--dry-run`, in this order: remove `diff.delete`; with
-   `--delete-excluded`, remove `diff.excluded_destination` contents; with
-   `--del`, remove unaccounted destination content (excluding excluded folders
-   unless `--delete-excluded`); copy `diff.copy`.
+8. Plan the removals (5.5) and execute them, honoring `--dry-run`; then copy
+   `diff.copy` (5.6).
 
 ### 5.2 Destination path adjustment
 
@@ -265,13 +266,44 @@ The result is:
 - `c.txt`: absent from the source, so it is in `unaccounted_destination`. It
   is removed only when `--del` is given.
 
-### 5.5 Copy
+### 5.5 Removal planning
+
+Removals are planned from the full destination tree, the source tree, and the
+exclude patterns, not from the `Diff` trees (which describe what differs, and
+list directories that are only containers for entries). `remove(source,
+destination)` walks both trees together and produces an ordered list of files
+and directories to remove. A directory is listed only when all of it is to go.
+
+For a destination node whose path matches an exclude pattern: with
+`--delete-excluded` list the whole node, otherwise keep it and stop. For every
+other node:
+
+| Source | Destination | Listed |
+| --- | --- | --- |
+| none | file | the file, with `--del` |
+| none | directory | see below |
+| file | file | the destination file, when the source `mtime` is greater |
+| file | directory | the whole directory (a type overwrite) |
+| directory | file | the file (a type overwrite) |
+| directory | directory | nothing for the directory; walk its children |
+
+A destination-only directory is listed as a whole with `--del` when it holds
+no excluded entry or `--delete-excluded` is set. Otherwise, with `--del` or
+(`--delete-excluded` and the directory holds an excluded entry), it is kept and
+its children are walked, so excluded content and anything else to keep survive.
+
+Worked example: the destination holds `sub/a.txt` (also in the source,
+unchanged), `sub/old.tmp`, and the exclude pattern is `*.tmp`. With
+`--delete-excluded` only `sub/old.tmp` is listed. With `--del` and
+`--delete-excluded` together, a destination-only `old.tmp` is listed once.
+
+### 5.6 Copy
 
 `copy_tree` creates directories with `make_dirs`, then transfers each file with
 `adb push` (push) or `adb pull` (pull), then sets the destination times from
 the source metadata so the next run sees equal minute-resolution times.
 
-### 5.6 Permission denied
+### 5.7 Permission denied
 
 With `--skip-permission-denied`, a directory that cannot be listed is recorded,
 logged at `warn`, and treated as absent. Without it, the error aborts the run.
@@ -296,6 +328,12 @@ The planner does not depend on subprocesses, filesystems, or the network.
 | `src/adb/parser.rs` | Android `ls` output parser |
 | `src/error.rs` | `Error` type and `Result` alias |
 | `src/logging.rs` | `tracing` subscriber setup |
+| `tests/cli.rs` | Integration tests that run the binary against the fake `adb` |
+| `tests/spec.rs` | Tests that keep this specification true |
+| `tests/docs.rs` | Tests that keep `HANDOFF.md` and `CHANGELOG.md` free of git-derived facts |
+| `tests/fixtures/fake-adb` | Python fake `adb`: maps device paths into a directory, logs calls |
+| `.github/workflows/ci.yml` | CI, manual by default |
+| `scripts/githooks/pre-commit` | Pre-commit hook: fmt, clippy, deny, tests |
 
 Key types: `Cli` and `Config` (options), `AdbRuntimeConfig` (backend options),
 `AdbBackend` (`test_connection`, `shell_lines`, `push`, `pull`), `FileSystem`,
@@ -367,7 +405,7 @@ uses `#[expect(..., reason = "...")]`.
 | `thiserror` | 2.0 | Error type |
 | `toml` | 0.9 | Config parsing |
 | `tracing`, `tracing-subscriber` | 0.1, 0.3 (`env-filter`) | Logging |
-| `assert_cmd`, `predicates`, `tempfile` | 2.0, 3.1, 3.14 | Dev only; declared, not yet used |
+| `assert_cmd`, `predicates`, `rstest`, `tempfile` | 2.0, 3.1, 0.28, 3.14 | Dev only: run the binary in integration tests, match output, parameterize cases, make temporary directories |
 
 License: Apache-2.0 (decision DEC-1).
 
@@ -386,7 +424,13 @@ License: Apache-2.0 (decision DEC-1).
 
 - Task runner: the `Makefile`. Its restructuring to the standard layout is
   HANDOFF item H-3.
-- CI: not yet present; HANDOFF item H-4. It MUST be manual by default.
+- CI: `.github/workflows/ci.yml` runs the pipeline on Linux and macOS and
+  `cargo deny check`. It runs only when started by hand, or when the repository
+  variable `AUTO_CI` is `true`. Its Rust toolchain MUST equal
+  `rust-toolchain.toml`.
+- Pre-commit hook: `scripts/githooks/pre-commit`. Install with
+  `git config core.hooksPath scripts/githooks`.
+- Integration tests are Unix-only and need `python3` for the fake `adb`.
 - Pinned tool versions: the Rust channel is pinned (see section 9).
   `cargo-deny` and `cargo-cyclonedx` pins arrive with H-3 and H-4.
 
@@ -397,9 +441,10 @@ License: Apache-2.0 (decision DEC-1).
 | REQ-PLAN-1..4, REQ-SAFE-1, REQ-EXC-1 | Unit tests in `src/sync.rs` with fake filesystems | Present |
 | REQ-ADB-1, REQ-CFG-1 | Unit tests in `src/cli.rs` and `src/config_file.rs` | Partial |
 | Android `ls` parsing | Unit tests in `src/adb/parser.rs` | Present |
-| REQ-SAFE-2..4, REQ-ADB-2, exit codes | Integration tests in `tests/` with a fake `adb` | Missing (H-4) |
+| REQ-SAFE-1..5, REQ-PLAN-2, REQ-PLAN-4, REQ-EXC-1, REQ-ADB-2, exit codes | Integration tests in `tests/cli.rs` with the fake `adb`; removal planner unit tests in `src/sync.rs` | Present |
 | Behavior on a real device | Manual procedure in `docs/developer-guide.md` | Manual only |
-| Specification matches code | Test that reads this file and checks quoted values | Missing (H-4) |
+| Specification matches code | `tests/spec.rs`: dependency table, `rust-version`, CI toolchain, command line table, error messages, requirement IDs; the section 5.4 worked example is a unit test | Present |
+| `HANDOFF.md` and `CHANGELOG.md` hold no commit ids, pull request numbers, or merge state, and carry timestamps | `tests/docs.rs` | Present |
 
 Realistic validation: run the manual device procedure against a disposable
 path, with `--dry-run` first. Results of each run are recorded in

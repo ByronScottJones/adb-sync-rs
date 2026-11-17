@@ -12,6 +12,48 @@ and merger). Git aliases: "Byron Scott Jones @ Elsevier" and the
 
 ---
 
+## feat/tests-and-ci: integration tests, drift tests, CI, hook, and a removal fix
+
+- Branch: `feat/tests-and-ci`, base `main` (it was stacked on
+  `chore/rust-toolchain-and-lints` while that branch was open)
+- Entry written: 2026-11-17T22:15:08Z
+- Worked on by: Byron Scott Jones (owner, reviewer); Claude Sonnet 5.5, via
+  Claude Code (author)
+- What it did:
+  - Added a Python fake `adb` and 33 integration tests that run the binary
+    against it (push, pull, dry run, updates, `--del`, `--delete-excluded`,
+    excludes, type overwrites, symlinks, permissions, exit codes, config, and
+    fallback), plus `rstest` unit tests.
+  - **Fixed data loss.** Updating one newer file ran `rm -r` on the whole
+    destination directory and copied back only the changed file, so unchanged
+    siblings were deleted, in both push and pull. The same flaw let
+    `--delete-excluded` remove the synced siblings of an excluded file, let
+    `--del` remove excluded files inside a destination-only directory, and
+    made `--del` with `--delete-excluded` remove a file twice (an error on a
+    device). Removal is now planned by a pure function from the full trees, so
+    a directory that exists on both sides is never removed as a whole.
+    Versions before this change are affected.
+  - Added `tests/spec.rs` (the specification matches the dependency table,
+    `rust-version`, CI toolchain, command line options, error messages, and
+    requirement IDs) and `tests/docs.rs` (no commit ids, pull request numbers,
+    or merge state; timestamps present).
+  - Added `.github/workflows/ci.yml` from the standard snippet (manual by
+    default, Linux and macOS, toolchain 1.98) and `scripts/githooks/pre-commit`.
+- Spec and docs: `ENGINEERING.md` REQ-SAFE-5, section 5.5 (removal planning),
+  sections 5.1, 6, 9, 10, 11; README and developer guide.
+- Verification: `cargo fmt --check`, `cargo clippy -D warnings`, all tests,
+  and `cargo deny check` pass locally. Each drift test was shown to fail by
+  altering the specification (and, for `tests/docs.rs`, `HANDOFF.md`) once and
+  restoring it. The integration tests that exposed the bugs failed before the
+  fix and pass after. Not exercised: the CI workflow on GitHub, a real device
+  (the fake `adb` mimics `ls`, `rm`, `mkdir`, `touch`, `push`, and `pull`), and
+  Windows.
+- Notes: the fake `adb` also accepts a single quoted argument, ready for
+  `HANDOFF.md` H-8. The snippet's action pins were checked against GitHub and
+  all four commits exist.
+
+---
+
 ## chore/rust-toolchain-and-lints: toolchain, lints, error handling, dependency policy
 
 - Branch: `chore/rust-toolchain-and-lints`, base `main` (it was stacked on

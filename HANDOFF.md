@@ -6,23 +6,25 @@ the specification is [`ENGINEERING.md`](ENGINEERING.md).
 
 ## 1. Status
 
-- Last updated: 2026-11-17T21:52:31Z
-- In flight: none. The branch `chore/rust-toolchain-and-lints` completes phase 2
-  (toolchain, lints, error handling, dependency policy).
-- Results last verified 2026-11-17T21:52:31Z:
+- Last updated: 2026-11-17T22:15:08Z
+- In flight: none. The branch `feat/tests-and-ci` completes phase 3 (integration
+  tests, drift tests, CI, pre-commit hook, and a fix for destination removal).
+- Results last verified 2026-11-17T22:15:08Z:
   - `cargo fmt --all -- --check`: passes.
   - `cargo clippy --workspace --all-targets --all-features -- -D warnings`:
     passes.
   - `cargo test --workspace --all-targets --all-features`: passes.
   - `cargo test --workspace --doc --all-features`: passes (no doc tests yet).
+  - Integration tests need `python3`; they are skipped on Windows (`cfg(unix)`).
   - `cargo deny check`: passes, with two accepted advisories (`ENGINEERING.md`
     DEC-6, review by 2027-02-17).
-  - CI: none exists yet.
+  - CI: `.github/workflows/ci.yml` exists but has not run on GitHub yet; start it
+    by hand to verify the Linux and macOS jobs.
 
 ## 2. Resume here
 
-Next step is H-4 (tests, CI, hooks), then H-3 (Makefile). Branch from `main` as
-`feat/tests-and-ci`. Run first:
+Next step is H-3 (Makefile) or H-8 (quote external-backend arguments); both can
+use the fake `adb`. Branch from `main`. Run first:
 
 ```sh
 cargo fmt --all -- --check
@@ -31,7 +33,7 @@ cargo test --workspace --all-targets --all-features
 cargo deny check
 ```
 
-Order of the remaining work: H-4, H-3, H-8, H-6, H-5, H-7. Each is its own
+Order of the remaining work: H-8, H-3, H-6, H-5, H-7. Each is its own
 branch and pull request, and the owner reviews and merges each before the next
 dependent one starts.
 
@@ -45,12 +47,11 @@ Owner of every item: Byron Scott Jones, with an AI agent assisting.
 
 | ID | Item | Reason | Acceptance criteria | Blocked by |
 | --- | --- | --- | --- | --- |
-| H-3 | Makefile to the standard layout | Only a subset of the 12 sections exists | All sections with banners, strict shell flags, `guard/*`, `build/*`, `run/*`, `fmt/check`, `lint`, `test/*`, `coverage`, `libs-version`, `sbom`, `sbom/install`, `release/*`, `ci/*`, `clean`, `distclean`, `purge`, grouped `.PHONY`; `scripts/libs-version.sh` and `scripts/sbom.sh`; `make changelog/status`; pinned `cargo-deny` and `cargo-cyclonedx`; `make`, `make help`, and `make clean` twice succeed | H-4 for `ci/*` |
-| H-4 | Tests, CI, and hooks | `tests/` is empty; no CI; the specification can drift from the code | Integration tests with a fake `adb` covering exit codes, `--dry-run`, `--del`, `--force`, and fallback (REQ-SAFE-2..4, REQ-ADB-2); `rstest` for parameterized planner cases; a test that reads `ENGINEERING.md` and fails on drift (shown to fail once); a test that `HANDOFF.md` and `CHANGELOG.md` hold no commit ids or pull request numbers; `.github/workflows/ci.yml` from the snippet, manual by default, with the same toolchain as `rust-toolchain.toml`; the pre-commit hook | none |
+| H-3 | Makefile to the standard layout | Only a subset of the 12 sections exists | All sections with banners, strict shell flags, `guard/*`, `build/*`, `run/*`, `fmt/check`, `lint`, `test/*`, `coverage`, `libs-version`, `sbom`, `sbom/install`, `release/*`, `ci/*`, `clean`, `distclean`, `purge`, grouped `.PHONY`; `scripts/libs-version.sh` and `scripts/sbom.sh`; `make changelog/status`; pinned `cargo-deny` and `cargo-cyclonedx`; `ci/*` targets that the workflow calls; `make`, `make help`, and `make clean` twice succeed | none |
 | H-5 | Config layout and self-reporting | DEC-3 and the global rule that every executable has `--libs-version` and `--sbom` | Six-level precedence; `adbsync_config*.toml`; platform paths; `ADBSYNC_*` variables; default-file generator; old names read as deprecated fallbacks with a warning; schema validation that never echoes values; `--libs-version` and `--sbom` output match `make libs-version` and `make sbom`; `ENGINEERING.md` section 3 updated | H-3 |
 | H-6 | Logging levels and streams | DEC-2 and the current exclusive flag group | Named levels `none`, `minimal`, `verbose` selectable by flag, config, and `ADBSYNC_LOG`; `--no-color` usable with any level; diagnostics to stderr; `NO_COLOR` respected; spec section 3.5 updated | none |
-| H-7 | Terminal UI (`ratatui` with `crossterm`) | DEC-5 | Full-window TUI that picks local and Android files and folders, shows the planned `Diff` before running, and monitors transfers (per-file state, bytes, errors, cancel); built on the existing planner and `AdbBackend`; follows `agents/tui.md` (help options, manpage, HTML help, resize handling, keyboard map, `NO_COLOR`, terminal restore on exit and signals, non-interactive fallback); theme colors from config; tests drive it with a fake backend; spec section added | H-4, H-5, H-6; needs an `AdbBackend` transfer-progress hook, since the native backend reports none |
-| H-8 | Quote arguments for the external backend | `ShellAdbBackend::shell_lines` passes arguments unquoted to `adb shell`, so file names with spaces or shell metacharacters are re-parsed by the device shell (REQ-NFR-2 exception) | Arguments go through `shell_join`; tests with names containing spaces, quotes, `;`, `$()`, and `*` for both backends using a fake `adb`; `ENGINEERING.md` REQ-NFR-2 exception removed; verified on a device with a disposable path | H-4 for the fake `adb` |
+| H-7 | Terminal UI (`ratatui` with `crossterm`) | DEC-5 | Full-window TUI that picks local and Android files and folders, shows the planned `Diff` before running, and monitors transfers (per-file state, bytes, errors, cancel); built on the existing planner and `AdbBackend`; follows `agents/tui.md` (help options, manpage, HTML help, resize handling, keyboard map, `NO_COLOR`, terminal restore on exit and signals, non-interactive fallback); theme colors from config; tests drive it with a fake backend; spec section added | H-5, H-6; needs an `AdbBackend` transfer-progress hook, since the native backend reports none |
+| H-8 | Quote arguments for the external backend | `ShellAdbBackend::shell_lines` passes arguments unquoted to `adb shell`, so file names with spaces or shell metacharacters are re-parsed by the device shell (REQ-NFR-2 exception) | Arguments go through `shell_join`; tests with names containing spaces, quotes, `;`, `$()`, and `*` for both backends using the fake `adb` (it already accepts a single quoted argument); `ENGINEERING.md` REQ-NFR-2 exception removed; verified on a device with a disposable path | none |
 
 ## 5. Decisions needed
 
@@ -70,6 +71,21 @@ Owner of every item: Byron Scott Jones, with an AI agent assisting.
 - Real-device behavior is verified only by the manual procedure in
   `docs/developer-guide.md`. No automated device test exists.
 - The native backend reports no transfer progress.
+
+- Design weaknesses worth deciding on (no item yet; recommendations):
+  - A file edited within the same minute as its copy is not re-synced, because
+    comparison uses `mtime` at minute resolution only. Recommend adding size to
+    `Metadata` and treating a size difference as changed.
+  - `--adb-backend native` still falls back to the external backend unless
+    `--no-adb-fallback` is given. Recommend fallback only for `auto`.
+  - Every failure exits 1, so a partial failure cannot be told from a total
+    one. Recommend a distinct status for a partially completed sync.
+  - Copies are not atomic: an interrupted transfer leaves a partial file whose
+    `mtime` is not yet set. Recommend copying to a temporary name and renaming.
+  - `--exclude` patterns match across `/` (`*` crosses directories), unlike
+    rsync. Document it for users, or add a `**` distinction.
+  - The native backend opens a new connection per operation and lists
+    directories with one `ls` each, which is slow for large trees.
 
 ## 7. Environment and access notes
 
