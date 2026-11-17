@@ -22,9 +22,12 @@ Or use the Makefile, which wraps the same workflow (run `make help` for the
 full target list):
 
 ```sh
-make check    # fmt-check, clippy, test
-make build    # debug build
-make release  # optimized build
+make check          # fmt/check, lint, test
+make build          # debug build
+make build/release  # optimized build
+make run ARGS="--help"
+make libs-version   # libraries the binary depends on
+make sbom           # CycloneDX SBOM (run `make sbom/install` once)
 ```
 
 Push local files to Android:

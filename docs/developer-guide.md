@@ -132,7 +132,7 @@ Install the pre-commit hook (format, clippy, deny, tests) once per clone:
 git config core.hooksPath scripts/githooks
 ```
 
-Or `make check` (fmt-check, clippy, test). Run `make help` for the full list
+Or `make check` (fmt/check, lint, test). Run `make help` for the full list
 of Makefile targets.
 
 Current unit coverage includes:
