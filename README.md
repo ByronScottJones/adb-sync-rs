@@ -67,6 +67,15 @@ cargo run -- --dry-run --del push ./src /sdcard/Download/adbsync-test
 - [Developer Guide](docs/developer-guide.md)
 - [AI Agent Guide](docs/ai-agent-guide.md)
 
+Project documents:
+
+- [ENGINEERING.md](ENGINEERING.md): the primary specification.
+- [HANDOFF.md](HANDOFF.md): outstanding work and where to resume.
+- [CHANGELOG.md](CHANGELOG.md): history of all work.
+- [AGENTS.md](AGENTS.md): guidance for coding agents.
+
+The project is licensed under Apache-2.0.
+
 ## Current Status
 
 Implemented and tested:

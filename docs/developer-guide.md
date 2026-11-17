@@ -1,5 +1,9 @@
 # Developer Guide
 
+The requirements and design rules live in [`ENGINEERING.md`](../ENGINEERING.md);
+this guide is the hands-on companion. Outstanding work is in
+[`HANDOFF.md`](../HANDOFF.md).
+
 ## Architecture
 
 The crate is split around three boundaries:
