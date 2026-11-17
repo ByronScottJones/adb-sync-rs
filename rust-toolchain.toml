@@ -1,0 +1,4 @@
+# Keep in step with rust-version in Cargo.toml and the CI workflow.
+[toolchain]
+channel = "1.98"
+components = ["clippy", "rustfmt"]

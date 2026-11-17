@@ -13,5 +13,5 @@ fn main() {
 fn run() -> Result<()> {
     let cli = Cli::parse();
     better_adb_sync_rs::logging::init(&cli.logging)?;
-    sync::run(cli.into_config()?)
+    sync::run(&cli.into_config()?)
 }

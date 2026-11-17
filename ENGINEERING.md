@@ -1,7 +1,7 @@
 # ENGINEERING: adb-sync-rs
 
 - Status: active development, pre-1.0
-- Last reviewed against the code: 2026-11-17T21:42:42Z
+- Last reviewed against the code: 2026-11-17T21:52:31Z
 - Base branch: `main`
 - Audience: engineers and agents who must understand, rebuild, or extend the
   project without having seen the code.
@@ -71,7 +71,10 @@ Non-goals:
 - REQ-NFR-1 (safety): Behavior is conservative by default; destructive
   behavior requires an explicit flag.
 - REQ-NFR-2 (security): Android paths MUST be passed to `adb shell` quoted so
-  that file names cannot inject commands.
+  that file names cannot inject commands. Exception: only the native backend
+  quotes (`shell_join`). The external backend passes the arguments to
+  `adb shell` unquoted, so a name with spaces or shell metacharacters is
+  re-parsed by the device shell. Tracked as HANDOFF item H-8.
 - REQ-NFR-3 (compatibility): Edition 2024; builds on stable Rust. macOS,
   Linux, and Windows are targets for the external backend.
 - REQ-NFR-4 (privacy): No telemetry is sent. No credentials are stored by the
@@ -308,13 +311,18 @@ native backend because `adb_client` exposes no progress callback.
   line, config files, and `adb` output.
 - Trust boundary: the local machine trusts the `adb` executable it runs and the
   device it connects to.
-- Mitigations: paths sent to `adb shell` are quoted (REQ-NFR-2); the planner
+- Mitigations: paths sent to `adb shell` are quoted by the native backend only
+  (REQ-NFR-2, exception H-8); the planner
   refuses type overwrites and symlink destinations; destructive behavior needs
   explicit flags; `--dry-run` is available everywhere.
 - No secrets are logged. Config values are not echoed in errors beyond the file
   path.
-- Supply chain: `Cargo.lock` is committed. Dependency policy checks are
-  specified in section 10; the policy file is added by HANDOFF item H-2.
+- Supply chain: `Cargo.lock` is committed and `deny.toml` sets the policy
+  (advisories, licenses, bans, sources). Two advisories are accepted with an
+  owner and a review date of 2027-02-17: RUSTSEC-2023-0071 (`rsa` 0.9.x, used
+  by `adb_client` to sign the ADB auth token with the user's own key; no fixed
+  stable release) and RUSTSEC-2026-0543 (`chrono` unmaintained; also required
+  by `adb_client`). See DEC-6.
 
 ## 8. Error handling and logging
 
@@ -339,12 +347,17 @@ with fallback enabled is logged at `warn` and retried on the external backend.
 
 ## 9. Technology and dependencies
 
-Rust 2024 edition, stable toolchain. The minimum supported version is not yet
-pinned; see HANDOFF item H-2.
+Rust 2024 edition on stable. The minimum supported version is `rust-version`
+1.98 in `Cargo.toml`; `rust-toolchain.toml` selects the same channel and the CI
+workflow (H-4) MUST agree with both. Formatting follows `rustfmt.toml`. Lints
+are set in the `[lints]` tables of `Cargo.toml`: `clippy::all` and
+`clippy::pedantic` plus the restriction lints of `agents/rust_style_guide.md`.
+`clippy.toml` allows `unwrap` and `expect` in tests only. A suppressed lint
+uses `#[expect(..., reason = "...")]`.
 
 | Crate | Version | Reason |
 | --- | --- | --- |
-| `adb_client` | 3.2.3 (`usb` feature, no defaults) | Native ADB over USB and TCP |
+| `adb_client` | 3.2.3 (`usb` feature, no defaults); 4.0.0 builds with no code change but fixes no advisory, so it is not adopted | Native ADB over USB and TCP |
 | `chrono` | 0.4 (`std`) | Android timestamp parse and format |
 | `clap` | 4.5 (`derive`) | Command line parsing |
 | `encoding_rs` | 0.8 | Decode `adb` output in non-UTF-8 encodings |
@@ -374,7 +387,8 @@ License: Apache-2.0 (decision DEC-1).
 - Task runner: the `Makefile`. Its restructuring to the standard layout is
   HANDOFF item H-3.
 - CI: not yet present; HANDOFF item H-4. It MUST be manual by default.
-- Pinned tool versions: not yet pinned; HANDOFF item H-2.
+- Pinned tool versions: the Rust channel is pinned (see section 9).
+  `cargo-deny` and `cargo-cyclonedx` pins arrive with H-3 and H-4.
 
 ## 11. Verification plan
 
@@ -412,4 +426,13 @@ test, and each unhappy path of the planner is covered.
   local-logging and privacy rules. Alternative: `tracing-opentelemetry`.
 - DEC-5 (Terminal UI): A TUI for selecting files and folders and monitoring
   transfers is planned as the last phase (H-7). It will be built on the same
-  planner and `AdbBackend`, so the CLI and TUI share behavior.
+  planner and `AdbBackend`, so the CLI and TUI share behavior. Library:
+  `ratatui` with `crossterm` (owner decision, 2026-11-17). Alternative:
+  `cursive`.
+- DEC-6 (Accepted advisories): RUSTSEC-2023-0071 and RUSTSEC-2026-0543 are
+  ignored in `deny.toml` until 2027-02-17. Context: both come through
+  `adb_client`, which still uses them in 4.0.0, and neither has a fixed
+  release. Rationale: `adbsync` is a local CLI that signs only with the user's
+  own key. Alternatives: drop the native backend, or fork `adb_client`.
+  Consequence: re-check by the review date, and remove the entries when
+  `adb_client` moves to a fixed `rsa` and a maintained time library.

@@ -12,6 +12,43 @@ and merger). Git aliases: "Byron Scott Jones @ Elsevier" and the
 
 ---
 
+## chore/rust-toolchain-and-lints: toolchain, lints, error handling, dependency policy
+
+- Branch: `chore/rust-toolchain-and-lints`, base `main` (it was stacked on
+  `chore/agent-guidance` while that branch was open)
+- Entry written: 2026-11-17T21:52:31Z
+- Worked on by: Byron Scott Jones (owner, reviewer); Claude Sonnet 5.5, via
+  Claude Code (author)
+- What it did:
+  - Added `rustfmt.toml`, `clippy.toml`, `rust-toolchain.toml` (channel 1.98),
+    `rust-version = "1.98"`, and the standard `[lints]` tables.
+  - Fixed every resulting finding with no behavior change: removed library
+    `unwrap` calls (regexes now build through one documented helper in
+    `LazyLock` statics), added `# Errors` and `# Panics` docs, `#[must_use]`,
+    and `Debug` implementations, merged identical match arms, and split the
+    long `run` and `diff_trees` functions (a private `DiffContext` carries the
+    shared settings; the public `diff_trees` signature is unchanged).
+  - Added `deny.toml`, updated the locked `rustls`, `rustls-webpki`, `rustix`,
+    and `chacha20` to clear their advisories, and recorded two advisories with
+    no available fix as time-boxed exceptions (DEC-6).
+  - Found that the external ADB backend does not quote arguments passed to
+    `adb shell`; recorded as an exception to REQ-NFR-2 and HANDOFF item H-8,
+    not changed here.
+  - Backfilled the changelog for the Makefile work and the asset files that
+    reached `main` while the previous phase was open.
+- Spec and docs: `ENGINEERING.md` sections 7, 9, 10, 12 (REQ-NFR-2 exception,
+  DEC-5 library choice, DEC-6); `HANDOFF.md` rebuilt for the remaining work.
+- Verification: `cargo fmt --all -- --check`, `cargo clippy --workspace
+  --all-targets --all-features -- -D warnings`, `cargo test --workspace
+  --all-targets --all-features` (20 tests, 4 added), `cargo test --workspace
+  --doc --all-features`, and `cargo deny check` all pass. Not exercised: a real
+  device, and the Windows-only code paths (not compiled on this host).
+- Notes: `adb_client` 4.0.0 compiles unchanged but still uses the flagged
+  `rsa` and `chrono`, so it was not adopted. `rustup` is not installed on this
+  host, so `rust-toolchain.toml` is not enforced locally.
+
+---
+
 ## chore/agent-guidance: agent files, specification, handoff, and changelog
 
 - Branch: `chore/agent-guidance`, base `main`
@@ -36,6 +73,38 @@ and merger). Git aliases: "Byron Scott Jones @ Elsevier" and the
 - Notes: The baseline found `clippy -D warnings` failing and `cargo deny check`
   failing; see `HANDOFF.md` H-1 and H-2. Rust tests could not be linked in the
   agent sandbox and are unverified.
+
+---
+
+## add-makefile-support: Makefile task runner (backfilled)
+
+- Branch: `add-makefile-support`, base `main`
+- Backfilled on 2026-11-17T21:52:31Z from repository history.
+- Worked on by: Byron Scott Jones (author, reviewer, merger); Claude Sonnet 5,
+  via Claude Code (named in the commit trailer; exact model version as
+  recorded there)
+- What it did: added a `Makefile` that wraps the cargo workflow (`build`,
+  `release`, `test`, `fmt`, `clippy`, `check`, `install`, and others) with a
+  self-documenting `make help`, and pointed the README and developer guide at
+  it.
+- Spec and docs: README and `docs/developer-guide.md`.
+- Verification: not recorded.
+- Notes: the Makefile does not yet follow the standard layout; see
+  `HANDOFF.md` H-3.
+
+---
+
+## assets: architecture diagram (backfilled, direct to `main`)
+
+- Branch: committed directly to `main`
+- Backfilled on 2026-11-17T21:52:31Z from repository history.
+- Worked on by: Byron Scott Jones (author)
+- What it did: added `assets/architecture-diagram.png` and an `assets/README.md`
+  describing it.
+- Spec and docs: none.
+- Verification: not applicable.
+- Notes: the diagram is not yet reflected in `ENGINEERING.md`; check it against
+  section 6 when the architecture next changes.
 
 ---
 

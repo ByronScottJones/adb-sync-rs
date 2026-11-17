@@ -5,6 +5,10 @@ use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one boolean per command line flag"
+)]
 #[command(
     name = "adbsync",
     version,
@@ -113,6 +117,10 @@ pub enum DirectionArgs {
 }
 
 #[derive(Clone, Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one boolean per command line flag"
+)]
 pub struct Config {
     pub dry_run: bool,
     pub copy_links: bool,
@@ -133,6 +141,13 @@ pub enum Direction {
 }
 
 impl Cli {
+    /// Merges the command line with the config file into a [`Config`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the config file or an exclude file cannot be
+    /// read, when USB ids are not given as a pair, or when `adb` cannot be
+    /// found for the external backend.
     pub fn into_config(mut self) -> Result<Config> {
         let file_config = load_config(self.config.as_deref())?;
         let adb_file = file_config.adb;
@@ -170,7 +185,7 @@ impl Cli {
                     adb_file.external_flags,
                     self.adb_flags,
                     adb_file.external_options,
-                    self.adb_options,
+                    &self.adb_options,
                 )?)
             } else {
                 None
@@ -216,7 +231,7 @@ fn build_external_adb_arguments(
     file_flags: Vec<String>,
     cli_flags: Vec<String>,
     file_options: Vec<[String; 2]>,
-    cli_options: Vec<String>,
+    cli_options: &[String],
 ) -> Result<Vec<String>> {
     let adb_bin = match adb_bin {
         Some(path) => path,
@@ -229,9 +244,9 @@ fn build_external_adb_arguments(
         adb_arguments.push(format!("-{}", pair[0]));
         adb_arguments.push(pair[1].clone());
     }
-    for pair in cli_options.chunks_exact(2) {
-        adb_arguments.push(format!("-{}", pair[0]));
-        adb_arguments.push(pair[1].clone());
+    for [option, value] in cli_options.as_chunks::<2>().0 {
+        adb_arguments.push(format!("-{option}"));
+        adb_arguments.push(value.clone());
     }
     Ok(adb_arguments)
 }

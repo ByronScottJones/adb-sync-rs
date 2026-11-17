@@ -12,15 +12,43 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::str::FromStr;
-use std::sync::Arc;
-use std::sync::OnceLock;
+use std::sync::{Arc, LazyLock};
 
 pub mod parser;
 
+use parser::constant_regex;
+
+/// A connection to an Android device through ADB.
 pub trait AdbBackend {
+    /// Checks that the device answers a trivial shell command.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the device cannot be reached or answers with
+    /// unexpected output.
     fn test_connection(&self) -> Result<()>;
+
+    /// Runs a shell command on the device and returns its combined stdout and
+    /// stderr, split into lines.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the command cannot be run or its output cannot be
+    /// decoded.
     fn shell_lines(&self, command: &[String]) -> Result<Vec<String>>;
+
+    /// Copies the local file `local` to `android` on the device.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the transfer fails.
     fn push(&self, local: &str, android: &str, show_progress: bool) -> Result<()>;
+
+    /// Copies `android` on the device to the local file `local`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the transfer fails.
     fn pull(&self, android: &str, local: &str, show_progress: bool) -> Result<()>;
 }
 
@@ -62,6 +90,9 @@ pub struct ShellAdbBackend {
 }
 
 impl ShellAdbBackend {
+    /// Creates a backend that runs `adb_arguments` (the executable followed by
+    /// its leading flags) and decodes its output with `encoding`.
+    #[must_use]
     pub fn new(adb_arguments: Vec<String>, encoding: String) -> Self {
         Self {
             adb_arguments,
@@ -104,7 +135,7 @@ impl AdbBackend for ShellAdbBackend {
     fn test_connection(&self) -> Result<()> {
         let lines = self.shell_lines(&[":".to_owned()])?;
         for line in lines {
-            if test_daemon_not_running().is_match(&line) || test_daemon_started().is_match(&line) {
+            if DAEMON_NOT_RUNNING_RE.is_match(&line) || DAEMON_STARTED_RE.is_match(&line) {
                 continue;
             }
             return Err(Error::AdbCommand {
@@ -168,6 +199,12 @@ pub struct NativeAdbBackend {
 }
 
 impl NativeAdbBackend {
+    /// Creates a native backend from the runtime configuration.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::AdbConfig`] when the Wi-Fi address is not a valid
+    /// `host:port` socket address.
     pub fn new(config: &AdbRuntimeConfig) -> Result<Self> {
         let address = config
             .address
@@ -277,6 +314,7 @@ impl AdbBackend for NativeAdbBackend {
     }
 }
 
+#[derive(Debug)]
 pub struct FallbackAdbBackend {
     primary: NativeAdbBackend,
     fallback: ShellAdbBackend,
@@ -284,6 +322,9 @@ pub struct FallbackAdbBackend {
 }
 
 impl FallbackAdbBackend {
+    /// Creates a backend that tries `primary` and, when `fallback_enabled` is
+    /// set, retries failed operations on `fallback`.
+    #[must_use]
     pub fn new(
         primary: NativeAdbBackend,
         fallback: ShellAdbBackend,
@@ -320,7 +361,7 @@ impl AdbBackend for FallbackAdbBackend {
         self.fallback(
             "test connection",
             self.primary.test_connection(),
-            |fallback| fallback.test_connection(),
+            ShellAdbBackend::test_connection,
         )
     }
 
@@ -347,22 +388,19 @@ impl AdbBackend for FallbackAdbBackend {
     }
 }
 
+/// Builds the backend selected by `config`.
+///
+/// # Errors
+///
+/// Returns an error when the selected backend is misconfigured or, for the
+/// external backend, when no `adb` executable can be found.
 pub fn build_adb_backend(config: &AdbRuntimeConfig) -> Result<Arc<dyn AdbBackend + Send + Sync>> {
     match config.backend {
         AdbBackendKind::External => {
             let shell = shell_backend(config)?;
             Ok(Arc::new(shell))
         }
-        AdbBackendKind::Native => {
-            let native = NativeAdbBackend::new(config)?;
-            if config.fallback_external {
-                let shell = shell_backend(config)?;
-                Ok(Arc::new(FallbackAdbBackend::new(native, shell, true)))
-            } else {
-                Ok(Arc::new(native))
-            }
-        }
-        AdbBackendKind::Auto => {
+        AdbBackendKind::Native | AdbBackendKind::Auto => {
             let native = NativeAdbBackend::new(config)?;
             if config.fallback_external {
                 let shell = shell_backend(config)?;
@@ -385,6 +423,10 @@ fn shell_backend(config: &AdbRuntimeConfig) -> Result<ShellAdbBackend> {
     ))
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "used directly as a `map_err` function"
+)]
 fn native_error(error: adb_client::RustADBError) -> Error {
     Error::NativeAdb(error.to_string())
 }
@@ -409,6 +451,14 @@ fn shell_quote(argument: &str) -> String {
     format!("'{}'", argument.replace('\'', "'\\''"))
 }
 
+/// Finds the `adb` executable.
+///
+/// The search order is the `ADB` environment variable, then
+/// `ANDROID_HOME/platform-tools`, then `PATH`.
+///
+/// # Errors
+///
+/// Returns [`Error::AdbNotFound`] when none of them holds an executable.
 pub fn find_adb_executable() -> Result<PathBuf> {
     let executable = if cfg!(windows) { "adb.exe" } else { "adb" };
 
@@ -441,12 +491,19 @@ fn is_executable_file(path: &Path) -> bool {
     path.is_file()
 }
 
-fn test_daemon_not_running() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^\* daemon not running; starting now at tcp:\d+$").unwrap())
-}
+static DAEMON_NOT_RUNNING_RE: LazyLock<Regex> =
+    LazyLock::new(|| constant_regex(r"^\* daemon not running; starting now at tcp:\d+$"));
+static DAEMON_STARTED_RE: LazyLock<Regex> =
+    LazyLock::new(|| constant_regex(r"^\* daemon started successfully$"));
 
-fn test_daemon_started() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^\* daemon started successfully$").unwrap())
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn daemon_message_patterns_match_adb_output() {
+        assert!(DAEMON_NOT_RUNNING_RE.is_match("* daemon not running; starting now at tcp:5037"));
+        assert!(DAEMON_STARTED_RE.is_match("* daemon started successfully"));
+        assert!(!DAEMON_STARTED_RE.is_match("error: no devices"));
+    }
 }
