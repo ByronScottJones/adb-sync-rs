@@ -489,6 +489,100 @@ fn unreadable_directories_fail_unless_skipped() {
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+/// File names that a shell would split, expand, or run if they were not quoted.
+const AWKWARD_NAMES: [&str; 10] = [
+    "with space.txt",
+    "it's.txt",
+    "say \"hi\".txt",
+    "semi;colon.txt",
+    "price$HOME.txt",
+    "$(touch PWNED).txt",
+    "`touch PWNED`.txt",
+    "star*.txt",
+    "paren(1).txt",
+    "a&b|c.txt",
+];
+
+impl Fixture {
+    /// Whether a command injected through a file name ran on the fake device.
+    fn injected_a_command(&self) -> bool {
+        self.device.path().join("PWNED").exists()
+    }
+}
+
+#[test]
+fn push_handles_file_names_that_a_shell_would_misread() {
+    // REQ-NFR-2
+    let fixture = Fixture::new();
+    for name in AWKWARD_NAMES {
+        fixture.put_local(&format!("src/{name}"), name, BASE);
+    }
+
+    fixture.push_src(&[]).success();
+
+    for name in AWKWARD_NAMES {
+        assert_eq!(
+            read(&fixture.device_path(&format!("sdcard/dst/{name}"))),
+            name
+        );
+    }
+    assert!(!fixture.injected_a_command());
+    fixture.clear_log();
+    fixture.push_src(&[]).success();
+    assert_eq!(fixture.mutations(), Vec::<String>::new());
+}
+
+#[test]
+fn push_handles_directory_names_that_a_shell_would_misread() {
+    // REQ-NFR-2
+    let fixture = Fixture::new();
+    fixture.put_local("src/semi;dir (1)/it's here/a.txt", "alpha", BASE);
+
+    fixture.push_src(&[]).success();
+
+    assert_eq!(
+        read(&fixture.device_path("sdcard/dst/semi;dir (1)/it's here/a.txt")),
+        "alpha"
+    );
+    assert!(!fixture.injected_a_command());
+}
+
+#[test]
+fn pull_handles_file_names_that_a_shell_would_misread() {
+    // REQ-NFR-2
+    let fixture = Fixture::new();
+    for name in AWKWARD_NAMES {
+        fixture.put_device(&format!("sdcard/src/{name}"), name, BASE);
+    }
+    let destination = fixture.local_path("out");
+
+    fixture
+        .sync(&[], "pull", "/sdcard/src/", destination.to_str().unwrap())
+        .success();
+
+    for name in AWKWARD_NAMES {
+        assert_eq!(read(&destination.join(name)), name);
+    }
+    assert!(!fixture.injected_a_command());
+}
+
+#[test]
+fn del_removes_destination_files_whose_names_a_shell_would_misread() {
+    // REQ-NFR-2, REQ-SAFE-2
+    let fixture = Fixture::new();
+    fixture.put_local("src/a.txt", "alpha", BASE);
+    for name in AWKWARD_NAMES {
+        fixture.put_device(&format!("sdcard/dst/{name}"), name, BASE);
+    }
+
+    fixture.push_src(&["--del"]).success();
+
+    for name in AWKWARD_NAMES {
+        assert!(!fixture.device_path(&format!("sdcard/dst/{name}")).exists());
+    }
+    assert!(!fixture.injected_a_command());
+}
+
 #[test]
 fn missing_source_exits_with_an_error_message() {
     let fixture = Fixture::new();

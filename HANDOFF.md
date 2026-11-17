@@ -6,10 +6,10 @@ the specification is [`ENGINEERING.md`](ENGINEERING.md).
 
 ## 1. Status
 
-- Last updated: 2026-11-17T22:15:08Z
-- In flight: none. The branch `feat/tests-and-ci` completes phase 3 (integration
-  tests, drift tests, CI, pre-commit hook, and a fix for destination removal).
-- Results last verified 2026-11-17T22:15:08Z:
+- Last updated: 2026-11-17T22:40:36Z
+- In flight: none. The branch `fix/quote-external-adb-arguments` closes the
+  external-backend quoting gap.
+- Results last verified 2026-11-17T22:34:35Z:
   - `cargo fmt --all -- --check`: passes.
   - `cargo clippy --workspace --all-targets --all-features -- -D warnings`:
     passes.
@@ -23,8 +23,7 @@ the specification is [`ENGINEERING.md`](ENGINEERING.md).
 
 ## 2. Resume here
 
-Next step is H-3 (Makefile) or H-8 (quote external-backend arguments); both can
-use the fake `adb`. Branch from `main`. Run first:
+Next step is H-3 (Makefile). Branch from `main`. Run first:
 
 ```sh
 cargo fmt --all -- --check
@@ -33,7 +32,7 @@ cargo test --workspace --all-targets --all-features
 cargo deny check
 ```
 
-Order of the remaining work: H-8, H-3, H-6, H-5, H-7. Each is its own
+Order of the remaining work: H-3, H-6, H-5, H-7. Each is its own
 branch and pull request, and the owner reviews and merges each before the next
 dependent one starts.
 
@@ -51,7 +50,6 @@ Owner of every item: Byron Scott Jones, with an AI agent assisting.
 | H-5 | Config layout and self-reporting | DEC-3 and the global rule that every executable has `--libs-version` and `--sbom` | Six-level precedence; `adbsync_config*.toml`; platform paths; `ADBSYNC_*` variables; default-file generator; old names read as deprecated fallbacks with a warning; schema validation that never echoes values; `--libs-version` and `--sbom` output match `make libs-version` and `make sbom`; `ENGINEERING.md` section 3 updated | H-3 |
 | H-6 | Logging levels and streams | DEC-2 and the current exclusive flag group | Named levels `none`, `minimal`, `verbose` selectable by flag, config, and `ADBSYNC_LOG`; `--no-color` usable with any level; diagnostics to stderr; `NO_COLOR` respected; spec section 3.5 updated | none |
 | H-7 | Terminal UI (`ratatui` with `crossterm`) | DEC-5 | Full-window TUI that picks local and Android files and folders, shows the planned `Diff` before running, and monitors transfers (per-file state, bytes, errors, cancel); built on the existing planner and `AdbBackend`; follows `agents/tui.md` (help options, manpage, HTML help, resize handling, keyboard map, `NO_COLOR`, terminal restore on exit and signals, non-interactive fallback); theme colors from config; tests drive it with a fake backend; spec section added | H-5, H-6; needs an `AdbBackend` transfer-progress hook, since the native backend reports none |
-| H-8 | Quote arguments for the external backend | `ShellAdbBackend::shell_lines` passes arguments unquoted to `adb shell`, so file names with spaces or shell metacharacters are re-parsed by the device shell (REQ-NFR-2 exception) | Arguments go through `shell_join`; tests with names containing spaces, quotes, `;`, `$()`, and `*` for both backends using the fake `adb` (it already accepts a single quoted argument); `ENGINEERING.md` REQ-NFR-2 exception removed; verified on a device with a disposable path | none |
 
 ## 5. Decisions needed
 
@@ -61,9 +59,12 @@ Owner of every item: Byron Scott Jones, with an AI agent assisting.
 
 ## 6. Known issues, risks, and unverified areas
 
-- External-backend arguments are not quoted for `adb shell` (H-8). Until it is
-  fixed, avoid unusual characters in Android file names, or use the native
-  backend.
+- Android shared storage rejects names containing `|`, `*`, `"`, `?`, `<`, `>`,
+  `:`, or `\`. A copy of such a file fails with a generic `adb push` error.
+  Recommend a clear error or a skip with a warning.
+- `--dry-run` and the other global options must come before the subcommand;
+  after it, clap rejects them. Recommend accepting them in both places, since a
+  user who then drops the flag runs a real sync.
 - Two dependency advisories are accepted until 2027-02-17 (DEC-6). Re-check
   `adb_client` releases for a fixed `rsa` and a maintained time library.
 - `--no-color` cannot be combined with `-v` or `-q` (H-6).

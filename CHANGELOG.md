@@ -12,6 +12,37 @@ and merger). Git aliases: "Byron Scott Jones @ Elsevier" and the
 
 ---
 
+## fix/quote-external-adb-arguments: quote arguments for the external backend
+
+- Branch: `fix/quote-external-adb-arguments`, base `main`
+- Entry written: 2026-11-17T22:34:35Z
+- Worked on by: Byron Scott Jones (owner, reviewer); Claude Sonnet 5.5, via
+  Claude Code (author)
+- What it did:
+  - **Fixed command injection through file names.** The external backend gave
+    `adb shell` unquoted arguments, which the device shell splits and expands,
+    so a file name with a space, quote, `;`, `$()`, or backquote failed or ran
+    a command on the device. Arguments now go through `shell_join` as one
+    command line, as the native backend already did. Earlier versions are
+    affected when the external backend is used with such names.
+  - Made the fake `adb` run the command line through `sh`, as a device does,
+    and added four integration tests with ten awkward names (push, directory
+    push, pull, and `--del`) that also check no injected command ran.
+- Spec and docs: `ENGINEERING.md` REQ-NFR-2 exception removed; `HANDOFF.md`
+  H-8 removed.
+- Verification: formatting, tests, and the new tests, which failed before the
+  fix (three of four; pull already worked) and pass after.
+- Device verification (2026-11-17T22:40:36Z): on a Samsung SM-S938U1 with the external backend
+  and `--no-adb-fallback`, a disposable folder received eight names with
+  spaces, quotes, `;`, `$()`, backquotes, `&`, and `$HOME` correctly; a second
+  push copied nothing; a pull returned an identical tree; `--del` removed only
+  the extra entries; no injected command ran. The test folder was removed.
+  Found while testing: Android shared storage rejects names with `|`, `*`,
+  `"`, `?`, `<`, `>`, `:`, or `\`, and `adbsync` then reports only a generic
+  `adb push` failure; and `--dry-run` is rejected after the subcommand.
+
+---
+
 ## feat/tests-and-ci: integration tests, drift tests, CI, hook, and a removal fix
 
 - Branch: `feat/tests-and-ci`, base `main` (it was stacked on

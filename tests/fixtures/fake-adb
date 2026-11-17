@@ -7,15 +7,21 @@ commands adbsync uses are implemented: `shell` with `:`, `ls -ladb`,
 `ls -lab`, `rm`, `rm -r`, `mkdir -p`, `realpath`, and `touch -at -mt`, plus
 `push` and `pull`. Times are UTC, at minute resolution, as on a real device.
 
+Like a real device, `adb shell` joins its arguments with spaces and hands the
+result to a shell (here `sh`), which splits it, expands it, and runs any extra
+commands in it. So an unquoted file name with a space, a quote, `;`, `$`, or
+a backquote misbehaves here as it would on a phone. A command that touches
+`PWNED` in the device root shows that a name injected a command.
+
 If FAKE_ADB_LOG is set, every invocation is appended to that file, one line
 each, as `<verb> <arguments...>`.
 """
 
 import calendar
 import os
-import shlex
 import shutil
 import stat
+import subprocess
 import sys
 import time
 
@@ -85,9 +91,26 @@ def touch(args):
     os.utime(device_path(path), (epoch(stamps["-at"]), epoch(stamps["-mt"])))
 
 
+def device_shell_words(args):
+    """Parse a shell command line as the device's shell would."""
+    line = " ".join(args)
+    done = subprocess.run(
+        ["sh", "-c", "printf '%s\\0' " + line],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if done.returncode != 0:
+        print(f"sh: syntax error in: {line}")
+        return []
+    return done.stdout.split("\0")[:-1]
+
+
 def shell(args):
-    if len(args) == 1:
-        args = shlex.split(args[0])
+    args = device_shell_words(args)
+    if not args:
+        return
     log("shell", *args)
     command, rest = args[0], args[1:]
     if command == ":":
