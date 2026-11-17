@@ -146,7 +146,13 @@ impl AdbBackend for ShellAdbBackend {
     }
 
     fn shell_lines(&self, command: &[String]) -> Result<Vec<String>> {
-        let output = self.command().arg("shell").args(command).output()?;
+        // `adb shell` joins its arguments and hands them to the device shell, so
+        // quote them as one command line (REQ-NFR-2).
+        let output = self
+            .command()
+            .arg("shell")
+            .arg(shell_join(command))
+            .output()?;
         let mut combined = output.stdout;
         combined.extend(output.stderr);
         let text = self.decode(&combined)?;

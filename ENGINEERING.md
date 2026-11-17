@@ -1,7 +1,7 @@
 # ENGINEERING: adb-sync-rs
 
 - Status: active development, pre-1.0
-- Last reviewed against the code: 2026-11-17T22:14:00Z
+- Last reviewed against the code: 2026-11-17T22:34:35Z
 - Base branch: `main`
 - Audience: engineers and agents who must understand, rebuild, or extend the
   project without having seen the code.
@@ -74,10 +74,11 @@ Non-goals:
 - REQ-NFR-1 (safety): Behavior is conservative by default; destructive
   behavior requires an explicit flag.
 - REQ-NFR-2 (security): Android paths MUST be passed to `adb shell` quoted so
-  that file names cannot inject commands. Exception: only the native backend
-  quotes (`shell_join`). The external backend passes the arguments to
-  `adb shell` unquoted, so a name with spaces or shell metacharacters is
-  re-parsed by the device shell. Tracked as HANDOFF item H-8.
+  that file names cannot inject commands. Both backends quote through
+  `shell_join`, and the external backend passes the result as one argument.
+  Integration tests use file names with spaces, quotes, `;`, `$`, backquotes,
+  `*`, parentheses, `&`, and `|`, against a fake `adb` that runs the command
+  line through a shell as a device does.
 - REQ-NFR-3 (compatibility): Edition 2024; builds on stable Rust. macOS,
   Linux, and Windows are targets for the external backend.
 - REQ-NFR-4 (privacy): No telemetry is sent. No credentials are stored by the
@@ -349,9 +350,8 @@ native backend because `adb_client` exposes no progress callback.
   line, config files, and `adb` output.
 - Trust boundary: the local machine trusts the `adb` executable it runs and the
   device it connects to.
-- Mitigations: paths sent to `adb shell` are quoted by the native backend only
-  (REQ-NFR-2, exception H-8); the planner
-  refuses type overwrites and symlink destinations; destructive behavior needs
+- Mitigations: paths sent to `adb shell` are quoted by both backends
+  (REQ-NFR-2); the planner refuses type overwrites and symlink destinations; destructive behavior needs
   explicit flags; `--dry-run` is available everywhere.
 - No secrets are logged. Config values are not echoed in errors beyond the file
   path.
