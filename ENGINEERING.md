@@ -1,7 +1,7 @@
 # ENGINEERING: adb-sync-rs
 
 - Status: active development, pre-1.0
-- Last reviewed against the code: 2026-11-17T22:34:35Z
+- Last reviewed against the code: 2026-11-17T22:47:41Z
 - Base branch: `main`
 - Audience: engineers and agents who must understand, rebuild, or extend the
   project without having seen the code.
@@ -333,7 +333,9 @@ The planner does not depend on subprocesses, filesystems, or the network.
 | `tests/spec.rs` | Tests that keep this specification true |
 | `tests/docs.rs` | Tests that keep `HANDOFF.md` and `CHANGELOG.md` free of git-derived facts |
 | `tests/fixtures/fake-adb` | Python fake `adb`: maps device paths into a directory, logs calls |
-| `.github/workflows/ci.yml` | CI, manual by default |
+| `.github/workflows/ci.yml` | CI, manual by default; calls the `ci/*` Makefile targets |
+| `Makefile` | Task runner (twelve-section layout) |
+| `scripts/libs-version.sh`, `scripts/sbom.sh`, `scripts/checksums.sh`, `scripts/changelog-status.sh` | Logic behind the Makefile targets of the same names |
 | `scripts/githooks/pre-commit` | Pre-commit hook: fmt, clippy, deny, tests |
 
 Key types: `Cli` and `Config` (options), `AdbRuntimeConfig` (backend options),
@@ -411,8 +413,8 @@ License: Apache-2.0 (decision DEC-1).
 
 ## 10. Build, run, test, and release
 
-- Build: `cargo build` or `make build`; release: `make release`.
-- Required pipeline (also `make check` for the first three):
+- Build: `cargo build` or `make build`; release: `make build/release`.
+- Required pipeline (`make check` runs the first three; `make deny` the last):
 
   ```sh
   cargo fmt --all -- --check
@@ -422,10 +424,21 @@ License: Apache-2.0 (decision DEC-1).
   cargo deny check
   ```
 
-- Task runner: the `Makefile`. Its restructuring to the standard layout is
-  HANDOFF item H-3.
-- CI: `.github/workflows/ci.yml` runs the pipeline on Linux and macOS and
-  `cargo deny check`. It runs only when started by hand, or when the repository
+- Task runner: the `Makefile`, in the twelve-section layout of
+  `agents/makefile.md`, compatible with GNU Make 3.81. Sections 7 (containers)
+  and 8 (database) are marked not applicable. Targets: `build/*`, `run/*`,
+  `fmt`, `fmt/check`, `lint`, `test`, `test/unit`, `test/integration`,
+  `test/doc`, `coverage`, `deny`, `changelog/status`, `libs-version`, `sbom`,
+  `sbom/install`, `release/package`, `release/checksums`, `release/verify`,
+  `ci/*`, `clean`, `distclean`, and `purge` (needs `CONFIRM=yes` and checks it
+  before removing anything). `ci/*` targets set `FROZEN=1` (lock file only)
+  and `WERROR=1`. `make libs-version` lists the libraries the binary ships
+  (`cargo tree --edges normal`), `make sbom` writes `artifacts/sbom/bom.json`
+  with `cargo-cyclonedx` pinned by `CARGO_CYCLONEDX_VERSION`, and
+  `make changelog/status` prints each changelog entry's merge commit, pull
+  request, and merge time from git.
+- CI: `.github/workflows/ci.yml` runs `make ci/deps`, `ci/lint`, `ci/test`, and
+  `ci/build` on Linux and macOS, and `cargo deny check`. It runs only when started by hand, or when the repository
   variable `AUTO_CI` is `true`. Its Rust toolchain MUST equal
   `rust-toolchain.toml`.
 - Pre-commit hook: `scripts/githooks/pre-commit`. Install with

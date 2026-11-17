@@ -12,6 +12,37 @@ and merger). Git aliases: "Byron Scott Jones @ Elsevier" and the
 
 ---
 
+## chore/makefile-standard-layout: Makefile to the standard layout
+
+- Branch: `chore/makefile-standard-layout`, base `main`
+- Entry written: 2026-11-17T22:47:41Z
+- Worked on by: Byron Scott Jones (owner, reviewer); Claude Sonnet 5.5, via
+  Claude Code (author)
+- What it did:
+  - Rewrote the `Makefile` in the twelve-section layout (strict shell flags,
+    `guard/tool-%` and `guard/env-%`, `build/*`, `run/*`, `fmt/check`, `lint`,
+    `test/*`, `coverage`, `deny`, `release/*`, `ci/*`, `clean`, `distclean`,
+    `purge`, grouped `.PHONY`). It works with GNU Make 3.81.
+  - Added `libs-version`, `sbom`, and `sbom/install` (`cargo-cyclonedx`
+    0.5.10, pinned), `make changelog/status`, and the scripts behind them in
+    `scripts/`.
+  - The CI workflow now calls the `ci/*` targets instead of repeating cargo
+    commands.
+  - Renamed `fmt-check` to `fmt/check` and `release` to `build/release`.
+  - Found a flaw in the standard's own `purge` example: listing `distclean` as
+    a prerequisite removes files before `CONFIRM=yes` is checked. `purge` now
+    checks first and then calls `distclean`.
+- Spec and docs: `ENGINEERING.md` section 10 and the file table; README;
+  `HANDOFF.md` H-3 removed.
+- Verification: in a copy under a temporary directory, with a temporary Cargo
+  install root, `make ci/all` passed (format, lint, audit, 82 tests, release
+  build, package, checksums), `release/verify` passed, `purge` refused without
+  `CONFIRM=yes` and left files alone, and `clean` succeeded twice. The SBOM has
+  131 components and no dev-only crates. Not exercised: `make coverage`
+  (`cargo-llvm-cov` is not installed), the CI workflow on GitHub, and Linux.
+
+---
+
 ## fix/quote-external-adb-arguments: quote arguments for the external backend
 
 - Branch: `fix/quote-external-adb-arguments`, base `main`
