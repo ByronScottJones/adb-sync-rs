@@ -48,6 +48,12 @@ and merger). Git aliases: "Byron Scott Jones @ Elsevier" and the
   fix and pass after. Not exercised: the CI workflow on GitHub, a real device
   (the fake `adb` mimics `ls`, `rm`, `mkdir`, `touch`, `push`, and `pull`), and
   Windows.
+- Review follow-up (2026-11-17T22:26:44Z): GitHub Copilot's review found three gaps, all
+  fixed. The pre-commit hook now also runs when the project documents,
+  `tests/`, the toolchain files, or the CI workflow are staged. Three pull
+  regression tests were added (they fail on the code before the fix, which
+  confirms pull was affected). The dependency drift test now also fails on a
+  stale row in the specification.
 - Notes: the fake `adb` also accepts a single quoted argument, ready for
   `HANDOFF.md` H-8. The snippet's action pins were checked against GitHub and
   all four commits exist.

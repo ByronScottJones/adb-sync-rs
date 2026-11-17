@@ -94,7 +94,12 @@ project's own conventions override defaults, as stated in `agents/coding.md`.
 
 ## Deliberate Modifications
 
-None. All copies in `agents/` match `~/.agents` as of 2026-11-17.
+The copies in `agents/` match `~/.agents` as of 2026-11-17. One project file
+derived from a snippet differs on purpose: `scripts/githooks/pre-commit` also
+runs when the project documents, `tests/`, the toolchain files, or the CI
+workflow are staged, because `tests/spec.rs` and `tests/docs.rs` read them.
+`.github/workflows/ci.yml` pins the toolchain to `rust-toolchain.toml` and runs
+on Linux and macOS.
 
 The snapshots in `agents/` are excluded from Markdown linting in
 `.markdownlint-cli2.jsonc` because they are linted at their source.

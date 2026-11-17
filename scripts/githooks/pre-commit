@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Only run Rust checks if Rust or Cargo files are staged
-STAGED_RUST_FILES=$(git diff --cached --name-only --diff-filter=ACMR | grep -E '(\.rs$|Cargo\.(toml|lock)$|deny\.toml$|rustfmt\.toml$)' || true)
+# Only run the checks if Rust, Cargo, or a file the tests read is staged. The
+# tests in tests/spec.rs and tests/docs.rs read the project documents, the
+# toolchain files, and the CI workflow, so staging only those must run them too.
+STAGED_RUST_FILES=$(git diff --cached --name-only --diff-filter=ACMR | grep -E '(\.rs$|Cargo\.(toml|lock)$|deny\.toml$|rustfmt\.toml$|clippy\.toml$|rust-toolchain\.toml$|^(ENGINEERING|HANDOFF|CHANGELOG)\.md$|^tests/|^\.github/workflows/)' || true)
 
 if [[ -z "$STAGED_RUST_FILES" ]]; then
     exit 0

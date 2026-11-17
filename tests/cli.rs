@@ -203,6 +203,65 @@ fn newer_source_replaces_only_that_file() {
 }
 
 #[test]
+fn pull_update_replaces_only_the_changed_file() {
+    // The local filesystem is the destination here, so this covers the other
+    // `FileSystem` implementation and transfer direction.
+    let fixture = Fixture::new();
+    fixture.put_device("sdcard/src/changed.txt", "new", BASE);
+    fixture.put_device("sdcard/src/same.txt", "same", BASE);
+    fixture.put_local("out/changed.txt", "old", BASE - HOUR);
+    fixture.put_local("out/same.txt", "same", BASE);
+    let destination = fixture.local_path("out");
+
+    fixture
+        .sync(&[], "pull", "/sdcard/src/", destination.to_str().unwrap())
+        .success();
+
+    assert_eq!(read(&destination.join("changed.txt")), "new");
+    assert_eq!(read(&destination.join("same.txt")), "same");
+}
+
+#[test]
+fn pull_update_in_a_subdirectory_keeps_unchanged_siblings() {
+    let fixture = Fixture::new();
+    fixture.put_device("sdcard/src/sub/changed.txt", "new", BASE);
+    fixture.put_device("sdcard/src/sub/same.txt", "same", BASE);
+    fixture.put_local("out/sub/changed.txt", "old", BASE - HOUR);
+    fixture.put_local("out/sub/same.txt", "same", BASE);
+    let destination = fixture.local_path("out");
+
+    fixture
+        .sync(&[], "pull", "/sdcard/src/", destination.to_str().unwrap())
+        .success();
+
+    assert_eq!(read(&destination.join("sub/changed.txt")), "new");
+    assert_eq!(read(&destination.join("sub/same.txt")), "same");
+}
+
+#[test]
+fn pull_with_del_keeps_excluded_files_and_removes_other_local_extras() {
+    let fixture = Fixture::new();
+    fixture.put_device("sdcard/src/a.txt", "alpha", BASE);
+    fixture.put_local("out/a.txt", "alpha", BASE);
+    fixture.put_local("out/gone/y.txt", "y", BASE);
+    fixture.put_local("out/gone/keep.tmp", "keep", BASE);
+    let destination = fixture.local_path("out");
+
+    fixture
+        .sync(
+            &["--exclude", "*.tmp", "--del"],
+            "pull",
+            "/sdcard/src/",
+            destination.to_str().unwrap(),
+        )
+        .success();
+
+    assert_eq!(read(&destination.join("a.txt")), "alpha");
+    assert!(destination.join("gone/keep.tmp").exists());
+    assert!(!destination.join("gone/y.txt").exists());
+}
+
+#[test]
 fn newer_nested_source_replaces_only_that_file() {
     // REQ-PLAN-2, one directory level down.
     let fixture = Fixture::new();

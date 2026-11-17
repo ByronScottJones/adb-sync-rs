@@ -41,6 +41,34 @@ fn normalized(text: &str) -> String {
 }
 
 #[test]
+fn dependency_table_lists_no_crate_that_is_not_a_dependency() {
+    let manifest: toml::Table = read("Cargo.toml").parse().unwrap();
+    let table = section("## 9. Technology and dependencies", "## 10.");
+    let declared: BTreeSet<String> = ["dependencies", "dev-dependencies"]
+        .iter()
+        .flat_map(|group| manifest[*group].as_table().unwrap().keys().cloned())
+        .collect();
+    let quoted = Regex::new(r"`([^`]+)`").unwrap();
+    // The first cell of each row names the crates the row is about.
+    let documented: BTreeSet<String> = table
+        .lines()
+        .filter(|line| line.starts_with("| `"))
+        .filter_map(|line| line.split('|').nth(1))
+        .flat_map(|cell| {
+            quoted
+                .captures_iter(cell)
+                .map(|captures| captures[1].to_owned())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+
+    assert_eq!(
+        documented, declared,
+        "ENGINEERING.md section 9 and Cargo.toml list different crates"
+    );
+}
+
+#[test]
 fn dependency_table_lists_every_dependency_with_its_version() {
     let manifest: toml::Table = read("Cargo.toml").parse().unwrap();
     let table = section("## 9. Technology and dependencies", "## 10.");
