@@ -1,0 +1,568 @@
+//! Integration tests for the `adbsync` binary.
+//!
+//! Each test runs the real binary against `tests/fixtures/fake-adb`, which
+//! stands in for an Android device by mapping device paths into a temporary
+//! directory. Requirement IDs refer to `ENGINEERING.md`.
+
+#![cfg(unix)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "test helpers may panic on setup failures"
+)]
+
+use assert_cmd::assert::Assert;
+use assert_cmd::cargo::cargo_bin_cmd;
+use filetime::{FileTime, set_file_mtime};
+use predicates::prelude::*;
+use rstest::rstest;
+use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+use tempfile::TempDir;
+
+/// A modification time on a minute boundary, so minute rounding keeps it.
+const BASE: i64 = 1_699_999_980;
+const HOUR: i64 = 3_600;
+const FAKE_ADB: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake-adb");
+
+/// A fake device, a local directory, and a scratch area for logs and config.
+struct Fixture {
+    device: TempDir,
+    local: TempDir,
+    scratch: TempDir,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        Self {
+            device: TempDir::new().unwrap(),
+            local: TempDir::new().unwrap(),
+            scratch: TempDir::new().unwrap(),
+        }
+    }
+
+    fn local_path(&self, relative: &str) -> PathBuf {
+        self.local.path().join(relative)
+    }
+
+    fn device_path(&self, android: &str) -> PathBuf {
+        self.device.path().join(android.trim_start_matches('/'))
+    }
+
+    fn log_path(&self) -> PathBuf {
+        self.scratch.path().join("adb.log")
+    }
+
+    fn put_local(&self, relative: &str, contents: &str, mtime: i64) {
+        put(&self.local_path(relative), contents, mtime);
+    }
+
+    fn put_device(&self, android: &str, contents: &str, mtime: i64) {
+        put(&self.device_path(android), contents, mtime);
+    }
+
+    /// Runs `adbsync <flags> <direction> <first> <second>` with the fake `adb`.
+    fn sync(&self, flags: &[&str], direction: &str, first: &str, second: &str) -> Assert {
+        self.command(flags)
+            .args([direction, first, second])
+            .assert()
+    }
+
+    fn command(&self, flags: &[&str]) -> assert_cmd::Command {
+        let mut command = cargo_bin_cmd!("adbsync");
+        command
+            .current_dir(self.local.path())
+            .env_remove("ADB")
+            .env_remove("XDG_CONFIG_HOME")
+            .env("HOME", self.scratch.path())
+            .env("FAKE_ADB_ROOT", self.device.path())
+            .env("FAKE_ADB_LOG", self.log_path())
+            .args(["--adb-bin", FAKE_ADB])
+            .args(flags);
+        command
+    }
+
+    /// Pushes the local `src` directory contents to `/sdcard/dst`.
+    fn push_src(&self, flags: &[&str]) -> Assert {
+        let source = format!("{}/", self.local_path("src").display());
+        self.sync(flags, "push", &source, "/sdcard/dst")
+    }
+
+    /// Calls the fake `adb` received that change the device or transfer files.
+    fn mutations(&self) -> Vec<String> {
+        let log = fs::read_to_string(self.log_path()).unwrap_or_default();
+        log.lines()
+            .filter(|line| {
+                [
+                    "push ",
+                    "pull ",
+                    "shell rm ",
+                    "shell mkdir ",
+                    "shell touch ",
+                ]
+                .iter()
+                .any(|prefix| line.starts_with(prefix))
+            })
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn clear_log(&self) {
+        match fs::remove_file(self.log_path()) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            other => other.unwrap(),
+        }
+    }
+}
+
+fn put(path: &Path, contents: &str, mtime: i64) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, contents).unwrap();
+    set_file_mtime(path, FileTime::from_unix_time(mtime, 0)).unwrap();
+}
+
+fn mtime(path: &Path) -> i64 {
+    FileTime::from_last_modification_time(&fs::metadata(path).unwrap()).unix_seconds()
+}
+
+fn read(path: &Path) -> String {
+    fs::read_to_string(path).unwrap()
+}
+
+#[test]
+fn push_copies_files_and_preserves_times() {
+    let fixture = Fixture::new();
+    fixture.put_local("src/a.txt", "alpha", BASE);
+    fixture.put_local("src/sub/b.txt", "beta", BASE - HOUR);
+
+    fixture.push_src(&[]).success();
+
+    assert_eq!(read(&fixture.device_path("sdcard/dst/a.txt")), "alpha");
+    assert_eq!(read(&fixture.device_path("sdcard/dst/sub/b.txt")), "beta");
+    assert_eq!(mtime(&fixture.device_path("sdcard/dst/a.txt")), BASE);
+    assert_eq!(
+        mtime(&fixture.device_path("sdcard/dst/sub/b.txt")),
+        BASE - HOUR
+    );
+}
+
+#[test]
+fn second_push_transfers_nothing() {
+    let fixture = Fixture::new();
+    fixture.put_local("src/a.txt", "alpha", BASE);
+    fixture.push_src(&[]).success();
+    fixture.clear_log();
+
+    fixture.push_src(&[]).success();
+
+    assert_eq!(fixture.mutations(), Vec::<String>::new());
+}
+
+#[test]
+fn dry_run_changes_nothing() {
+    let fixture = Fixture::new();
+    fixture.put_local("src/a.txt", "alpha", BASE);
+    fixture.put_device("sdcard/dst/old.txt", "old", BASE);
+
+    fixture.push_src(&["--dry-run", "--del"]).success();
+
+    assert_eq!(fixture.mutations(), Vec::<String>::new());
+    assert!(!fixture.device_path("sdcard/dst/a.txt").exists());
+    assert!(fixture.device_path("sdcard/dst/old.txt").exists());
+}
+
+#[test]
+fn pull_copies_files_from_device() {
+    let fixture = Fixture::new();
+    fixture.put_device("sdcard/src/a.txt", "alpha", BASE);
+    fixture.put_device("sdcard/src/sub/b.txt", "beta", BASE - HOUR);
+    let destination = fixture.local_path("out");
+
+    fixture
+        .sync(&[], "pull", "/sdcard/src/", destination.to_str().unwrap())
+        .success();
+
+    assert_eq!(read(&destination.join("a.txt")), "alpha");
+    assert_eq!(read(&destination.join("sub/b.txt")), "beta");
+    assert_eq!(mtime(&destination.join("a.txt")), BASE);
+}
+
+#[test]
+fn newer_source_replaces_only_that_file() {
+    // REQ-PLAN-2: files that did not change must survive an update.
+    let fixture = Fixture::new();
+    fixture.put_local("src/changed.txt", "new", BASE);
+    fixture.put_local("src/same.txt", "same", BASE);
+    fixture.put_device("sdcard/dst/changed.txt", "old", BASE - HOUR);
+    fixture.put_device("sdcard/dst/same.txt", "same", BASE);
+
+    fixture.push_src(&[]).success();
+
+    assert_eq!(read(&fixture.device_path("sdcard/dst/changed.txt")), "new");
+    assert_eq!(read(&fixture.device_path("sdcard/dst/same.txt")), "same");
+}
+
+#[test]
+fn newer_nested_source_replaces_only_that_file() {
+    // REQ-PLAN-2, one directory level down.
+    let fixture = Fixture::new();
+    fixture.put_local("src/sub/changed.txt", "new", BASE);
+    fixture.put_local("src/sub/same.txt", "same", BASE);
+    fixture.put_device("sdcard/dst/sub/changed.txt", "old", BASE - HOUR);
+    fixture.put_device("sdcard/dst/sub/same.txt", "same", BASE);
+
+    fixture.push_src(&[]).success();
+
+    assert_eq!(
+        read(&fixture.device_path("sdcard/dst/sub/changed.txt")),
+        "new"
+    );
+    assert_eq!(
+        read(&fixture.device_path("sdcard/dst/sub/same.txt")),
+        "same"
+    );
+}
+
+#[test]
+fn older_source_is_left_alone() {
+    let fixture = Fixture::new();
+    fixture.put_local("src/a.txt", "older", BASE - HOUR);
+    fixture.put_device("sdcard/dst/a.txt", "newer", BASE);
+
+    fixture.push_src(&[]).success();
+
+    assert_eq!(read(&fixture.device_path("sdcard/dst/a.txt")), "newer");
+}
+
+#[rstest]
+#[case::without_del(&[], true)]
+#[case::with_del(&["--del"], false)]
+fn destination_only_files_need_del_to_be_removed(#[case] flags: &[&str], #[case] survives: bool) {
+    // REQ-SAFE-2
+    let fixture = Fixture::new();
+    fixture.put_local("src/a.txt", "alpha", BASE);
+    fixture.put_device("sdcard/dst/extra.txt", "extra", BASE);
+
+    fixture.push_src(flags).success();
+
+    assert_eq!(
+        fixture.device_path("sdcard/dst/extra.txt").exists(),
+        survives
+    );
+    assert_eq!(read(&fixture.device_path("sdcard/dst/a.txt")), "alpha");
+}
+
+#[test]
+fn del_removes_destination_only_directories() {
+    let fixture = Fixture::new();
+    fixture.put_local("src/a.txt", "alpha", BASE);
+    fixture.put_device("sdcard/dst/gone/deep/x.txt", "x", BASE);
+
+    fixture.push_src(&["--del"]).success();
+
+    assert!(!fixture.device_path("sdcard/dst/gone").exists());
+    assert!(fixture.device_path("sdcard/dst/a.txt").exists());
+}
+
+#[test]
+fn del_keeps_excluded_files_inside_destination_only_directories() {
+    // REQ-SAFE-2: an excluded file is only removed with --delete-excluded.
+    let fixture = Fixture::new();
+    fixture.put_local("src/a.txt", "alpha", BASE);
+    fixture.put_device("sdcard/dst/gone/keep.tmp", "keep", BASE);
+    fixture.put_device("sdcard/dst/gone/y.txt", "y", BASE);
+
+    fixture.push_src(&["--exclude", "*.tmp", "--del"]).success();
+
+    assert!(fixture.device_path("sdcard/dst/gone/keep.tmp").exists());
+    assert!(!fixture.device_path("sdcard/dst/gone/y.txt").exists());
+}
+
+#[test]
+fn delete_excluded_keeps_synced_siblings_of_excluded_files() {
+    // REQ-SAFE-2: --delete-excluded removes the excluded file, not its directory.
+    let fixture = Fixture::new();
+    fixture.put_local("src/sub/a.txt", "alpha", BASE);
+    fixture.put_device("sdcard/dst/sub/a.txt", "alpha", BASE);
+    fixture.put_device("sdcard/dst/sub/old.tmp", "old", BASE);
+
+    fixture
+        .push_src(&["--exclude", "*.tmp", "--delete-excluded"])
+        .success();
+
+    assert!(!fixture.device_path("sdcard/dst/sub/old.tmp").exists());
+    assert_eq!(read(&fixture.device_path("sdcard/dst/sub/a.txt")), "alpha");
+}
+
+#[test]
+fn del_with_delete_excluded_succeeds_when_an_excluded_file_is_destination_only() {
+    // The excluded file must be removed once, not twice.
+    let fixture = Fixture::new();
+    fixture.put_local("src/a.txt", "alpha", BASE);
+    fixture.put_device("sdcard/dst/old.tmp", "old", BASE);
+
+    fixture
+        .push_src(&["--exclude", "*.tmp", "--del", "--delete-excluded"])
+        .success();
+
+    assert!(!fixture.device_path("sdcard/dst/old.tmp").exists());
+}
+
+#[test]
+fn excluded_files_are_not_copied() {
+    // REQ-EXC-1
+    let fixture = Fixture::new();
+    fixture.put_local("src/keep.txt", "keep", BASE);
+    fixture.put_local("src/skip.tmp", "skip", BASE);
+
+    fixture.push_src(&["--exclude", "*.tmp"]).success();
+
+    assert!(fixture.device_path("sdcard/dst/keep.txt").exists());
+    assert!(!fixture.device_path("sdcard/dst/skip.tmp").exists());
+}
+
+#[test]
+fn exclude_from_reads_one_pattern_per_line() {
+    let fixture = Fixture::new();
+    fixture.put_local("src/keep.txt", "keep", BASE);
+    fixture.put_local("src/skip.tmp", "skip", BASE);
+    fixture.put_local("src/skip.bak", "skip", BASE);
+    let patterns = fixture.scratch.path().join("excludes.txt");
+    fs::write(&patterns, "*.tmp\n\n*.bak\n").unwrap();
+
+    fixture
+        .push_src(&["--exclude-from", patterns.to_str().unwrap()])
+        .success();
+
+    assert!(fixture.device_path("sdcard/dst/keep.txt").exists());
+    assert!(!fixture.device_path("sdcard/dst/skip.tmp").exists());
+    assert!(!fixture.device_path("sdcard/dst/skip.bak").exists());
+}
+
+#[rstest]
+#[case::kept_by_default(&["--del"], true)]
+#[case::removed_with_delete_excluded(&["--del", "--delete-excluded"], false)]
+fn excluded_destination_files_need_delete_excluded(#[case] flags: &[&str], #[case] survives: bool) {
+    // REQ-SAFE-2
+    let fixture = Fixture::new();
+    fixture.put_local("src/a.txt", "alpha", BASE);
+    fixture.put_device("sdcard/dst/old.tmp", "old", BASE);
+    let mut all_flags = vec!["--exclude", "*.tmp"];
+    all_flags.extend_from_slice(flags);
+
+    fixture.push_src(&all_flags).success();
+
+    assert_eq!(fixture.device_path("sdcard/dst/old.tmp").exists(), survives);
+}
+
+#[test]
+fn file_over_directory_is_refused_without_force() {
+    // REQ-SAFE-1
+    let fixture = Fixture::new();
+    fixture.put_local("src/x", "file", BASE);
+    fixture.put_device("sdcard/dst/x/inner.txt", "inner", BASE);
+
+    fixture
+        .push_src(&[])
+        .code(1)
+        .stderr(predicate::str::contains("refusing to overwrite directory"));
+
+    assert!(fixture.device_path("sdcard/dst/x/inner.txt").exists());
+}
+
+#[test]
+fn file_over_directory_is_replaced_with_force() {
+    let fixture = Fixture::new();
+    fixture.put_local("src/x", "file", BASE);
+    fixture.put_device("sdcard/dst/x/inner.txt", "inner", BASE);
+
+    fixture.push_src(&["--force"]).success();
+
+    assert_eq!(read(&fixture.device_path("sdcard/dst/x")), "file");
+}
+
+#[test]
+fn symlinks_are_ignored_unless_copy_links_is_set() {
+    // REQ-PLAN-4
+    let fixture = Fixture::new();
+    fixture.put_local("src/real.txt", "real", BASE);
+    symlink("real.txt", fixture.local_path("src/link.txt")).unwrap();
+
+    fixture.push_src(&[]).success();
+    assert!(!fixture.device_path("sdcard/dst/link.txt").exists());
+
+    fixture.push_src(&["--copy-links"]).success();
+    assert_eq!(read(&fixture.device_path("sdcard/dst/link.txt")), "real");
+}
+
+#[test]
+fn symlink_destination_is_refused() {
+    // REQ-SAFE-3
+    let fixture = Fixture::new();
+    fixture.put_device("sdcard/src/a.txt", "alpha", BASE);
+    let target = fixture.local_path("target");
+    fs::create_dir(&target).unwrap();
+    let link = fixture.local_path("link");
+    symlink(&target, &link).unwrap();
+
+    fixture
+        .sync(&[], "pull", "/sdcard/src/", link.to_str().unwrap())
+        .code(1)
+        .stderr(predicate::str::contains("destination is a symlink"));
+}
+
+#[test]
+fn unreadable_directories_fail_unless_skipped() {
+    let fixture = Fixture::new();
+    fixture.put_local("src/a.txt", "alpha", BASE);
+    let locked = fixture.local_path("src/locked");
+    fs::create_dir(&locked).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    // Permission checks do not apply to the superuser; skip the test then.
+    let enforced = fs::read_dir(&locked).is_err();
+
+    if enforced {
+        fixture.push_src(&[]).code(1);
+        fixture.push_src(&["--skip-permission-denied"]).success();
+        assert!(fixture.device_path("sdcard/dst/a.txt").exists());
+    }
+
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn missing_source_exits_with_an_error_message() {
+    let fixture = Fixture::new();
+
+    fixture
+        .sync(&[], "push", "/nonexistent/source", "/sdcard/dst")
+        .code(1)
+        .stderr(predicate::str::starts_with("error: "));
+}
+
+#[test]
+fn missing_adb_executable_exits_with_an_error() {
+    let fixture = Fixture::new();
+    fixture.put_local("src/a.txt", "alpha", BASE);
+    let source = format!("{}/", fixture.local_path("src").display());
+
+    cargo_bin_cmd!("adbsync")
+        .current_dir(fixture.local.path())
+        .env("HOME", fixture.scratch.path())
+        .env_remove("XDG_CONFIG_HOME")
+        .args([
+            "--adb-bin",
+            "/nonexistent/adb",
+            "push",
+            &source,
+            "/sdcard/dst",
+        ])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::starts_with("error: "));
+}
+
+#[rstest]
+#[case::no_arguments(&[])]
+#[case::unknown_flag(&["--no-such-flag", "push", "a", "b"])]
+#[case::missing_paths(&["push"])]
+#[case::conflicting_log_flags(&["-v", "-q", "push", "a", "b"])]
+fn usage_errors_exit_with_status_2(#[case] arguments: &[&str]) {
+    cargo_bin_cmd!("adbsync").args(arguments).assert().code(2);
+}
+
+#[test]
+fn usb_ids_must_be_given_together() {
+    let fixture = Fixture::new();
+
+    fixture
+        .sync(
+            &["--adb-usb-vendor-id", "0x18d1"],
+            "push",
+            "/nonexistent",
+            "/sdcard/dst",
+        )
+        .code(1)
+        .stderr(predicate::str::contains(
+            "USB vendor and product IDs must be supplied together",
+        ));
+}
+
+#[test]
+fn config_file_supplies_the_adb_executable() {
+    // REQ-CFG-1
+    let fixture = Fixture::new();
+    fixture.put_local("src/a.txt", "alpha", BASE);
+    let config = fixture.scratch.path().join("config.toml");
+    fs::write(&config, format!("[adb]\nexternal-bin = \"{FAKE_ADB}\"\n")).unwrap();
+    let source = format!("{}/", fixture.local_path("src").display());
+
+    cargo_bin_cmd!("adbsync")
+        .current_dir(fixture.local.path())
+        .env("HOME", fixture.scratch.path())
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("ADB")
+        .env("FAKE_ADB_ROOT", fixture.device.path())
+        .args([
+            "--config",
+            config.to_str().unwrap(),
+            "push",
+            &source,
+            "/sdcard/dst",
+        ])
+        .assert()
+        .success();
+
+    assert!(fixture.device_path("sdcard/dst/a.txt").exists());
+}
+
+#[test]
+fn config_file_with_unknown_key_is_rejected() {
+    let fixture = Fixture::new();
+    let config = fixture.scratch.path().join("config.toml");
+    fs::write(&config, "[adb]\nno-such-key = 1\n").unwrap();
+
+    fixture
+        .command(&["--config", config.to_str().unwrap()])
+        .args(["push", "/nonexistent", "/sdcard/dst"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("failed to parse config"));
+}
+
+/// Flags that select the native backend over Wi-Fi at a port nothing listens on.
+const UNREACHABLE_NATIVE: [&str; 6] = [
+    "--adb-backend",
+    "auto",
+    "--adb-transport",
+    "wifi",
+    "--adb-address",
+    "127.0.0.1:1",
+];
+
+#[test]
+fn failed_native_backend_falls_back_to_external() {
+    // REQ-ADB-2
+    let fixture = Fixture::new();
+    fixture.put_local("src/a.txt", "alpha", BASE);
+
+    fixture.push_src(&UNREACHABLE_NATIVE).success();
+
+    assert!(fixture.device_path("sdcard/dst/a.txt").exists());
+}
+
+#[test]
+fn failed_native_backend_is_fatal_without_fallback() {
+    // REQ-ADB-2
+    let fixture = Fixture::new();
+    fixture.put_local("src/a.txt", "alpha", BASE);
+    let mut flags = UNREACHABLE_NATIVE.to_vec();
+    flags.push("--no-adb-fallback");
+
+    fixture
+        .push_src(&flags)
+        .code(1)
+        .stderr(predicate::str::contains("native adb backend failed"));
+
+    assert!(!fixture.device_path("sdcard/dst/a.txt").exists());
+}

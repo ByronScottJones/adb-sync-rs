@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""A fake `adb` for integration tests.
+
+Android paths map into the directory named by FAKE_ADB_ROOT, so a test can
+prepare a "device" with ordinary files and inspect it afterwards. Only the
+commands adbsync uses are implemented: `shell` with `:`, `ls -ladb`,
+`ls -lab`, `rm`, `rm -r`, `mkdir -p`, `realpath`, and `touch -at -mt`, plus
+`push` and `pull`. Times are UTC, at minute resolution, as on a real device.
+
+If FAKE_ADB_LOG is set, every invocation is appended to that file, one line
+each, as `<verb> <arguments...>`.
+"""
+
+import calendar
+import os
+import shlex
+import shutil
+import stat
+import sys
+import time
+
+ROOT = os.environ["FAKE_ADB_ROOT"]
+LOG = os.environ.get("FAKE_ADB_LOG")
+
+
+def device_path(path):
+    """Map an Android path to its place under the fake device root."""
+    return os.path.join(ROOT, path.lstrip("/"))
+
+
+def log(verb, *args):
+    if LOG:
+        with open(LOG, "a", encoding="utf-8") as handle:
+            handle.write(" ".join([verb, *args]) + "\n")
+
+
+def escape(name):
+    """Escape a name as `ls -b` does."""
+    return name.replace(" ", "\\ ")
+
+
+def mode_string(info):
+    mode = info.st_mode
+    kind = "d" if stat.S_ISDIR(mode) else "l" if stat.S_ISLNK(mode) else "-"
+    return kind + stat.filemode(mode)[1:]
+
+
+def entry_line(info, name):
+    stamp = time.strftime("%Y-%m-%d %H:%M", time.gmtime(info.st_mtime))
+    return f"{mode_string(info)} 1 root root {info.st_size} {stamp} {name}"
+
+
+def ls(args):
+    flags = [arg for arg in args if arg.startswith("-")]
+    paths = [arg for arg in args if not arg.startswith("-")]
+    path = paths[0]
+    real = device_path(path)
+    if not os.path.lexists(real):
+        print(f"ls: {path}: No such file or directory")
+        return
+    if "-ladb" in flags or not os.path.isdir(real) or os.path.islink(real):
+        print(entry_line(os.lstat(real), escape(path)))
+        return
+    print("total 0")
+    for name in [".", ".."] + sorted(os.listdir(real)):
+        info = os.lstat(os.path.join(real, name))
+        print(entry_line(info, escape(name)))
+
+
+def touch(args):
+    stamps = {}
+    path = None
+    index = 0
+    while index < len(args):
+        if args[index] in ("-at", "-mt"):
+            stamps[args[index]] = args[index + 1]
+            index += 2
+        else:
+            path = args[index]
+            index += 1
+
+    def epoch(stamp):
+        return calendar.timegm(time.strptime(stamp, "%Y%m%d%H%M"))
+
+    os.utime(device_path(path), (epoch(stamps["-at"]), epoch(stamps["-mt"])))
+
+
+def shell(args):
+    if len(args) == 1:
+        args = shlex.split(args[0])
+    log("shell", *args)
+    command, rest = args[0], args[1:]
+    if command == ":":
+        return
+    if command == "ls":
+        ls(rest)
+    elif command == "rm":
+        recursive = "-r" in rest
+        target = device_path([arg for arg in rest if arg != "-r"][0])
+        if recursive:
+            shutil.rmtree(target)
+        else:
+            os.unlink(target)
+    elif command == "mkdir":
+        os.makedirs(device_path(rest[-1]), exist_ok=True)
+    elif command == "realpath":
+        print(os.path.realpath(device_path(rest[0]))[len(os.path.realpath(ROOT)):] or "/")
+    elif command == "touch":
+        touch(rest)
+    else:
+        print(f"fake-adb: unsupported shell command {command}")
+
+
+def main():
+    argv = sys.argv[1:]
+    index = next(i for i, arg in enumerate(argv) if arg in ("shell", "push", "pull"))
+    verb, args = argv[index], argv[index + 1 :]
+    if verb == "shell":
+        shell(args)
+    elif verb == "push":
+        log("push", args[0], args[1])
+        os.makedirs(os.path.dirname(device_path(args[1])), exist_ok=True)
+        shutil.copyfile(args[0], device_path(args[1]))
+    else:
+        log("pull", args[0], args[1])
+        shutil.copyfile(device_path(args[0]), args[1])
+
+
+if __name__ == "__main__":
+    main()
