@@ -6,10 +6,9 @@ the specification is [`ENGINEERING.md`](ENGINEERING.md).
 
 ## 1. Status
 
-- Last updated: 2026-11-17T22:47:41Z
-- In flight: none. The branch `chore/makefile-standard-layout` brings the
-  Makefile to the standard layout.
-- Results last verified 2026-11-17T22:47:41Z:
+- Last updated: 2026-11-17T22:54:18Z
+- In flight: none. The branch `feat/logging-levels` adds named log levels.
+- Results last verified 2026-11-17T22:54:18Z:
   - `cargo fmt --all -- --check`: passes.
   - `cargo clippy --workspace --all-targets --all-features -- -D warnings`:
     passes.
@@ -23,7 +22,7 @@ the specification is [`ENGINEERING.md`](ENGINEERING.md).
 
 ## 2. Resume here
 
-Next step is H-6 (logging levels), then H-5. Branch from `main`. Run first:
+Next step is H-5 (config layout and self-reporting). Branch from `main`. Run first:
 
 ```sh
 cargo fmt --all -- --check
@@ -32,7 +31,7 @@ cargo test --workspace --all-targets --all-features
 cargo deny check
 ```
 
-Order of the remaining work: H-6, H-5, H-7. Each is its own
+Order of the remaining work: H-5, H-7. Each is its own
 branch and pull request, and the owner reviews and merges each before the next
 dependent one starts.
 
@@ -47,8 +46,7 @@ Owner of every item: Byron Scott Jones, with an AI agent assisting.
 | ID | Item | Reason | Acceptance criteria | Blocked by |
 | --- | --- | --- | --- | --- |
 | H-5 | Config layout and self-reporting | DEC-3 and the global rule that every executable has `--libs-version` and `--sbom` | Six-level precedence; `adbsync_config*.toml`; platform paths; `ADBSYNC_*` variables; default-file generator; old names read as deprecated fallbacks with a warning; schema validation that never echoes values; `--libs-version` and `--sbom` output match `make libs-version` and `make sbom` (the binary needs the SBOM embedded at build time; decide how, for example `include_str!` of a file `build.rs` writes); `ENGINEERING.md` section 3 updated | none |
-| H-6 | Logging levels and streams | DEC-2 and the current exclusive flag group | Named levels `none`, `minimal`, `verbose` selectable by flag, config, and `ADBSYNC_LOG`; `--no-color` usable with any level; diagnostics to stderr; `NO_COLOR` respected; spec section 3.5 updated | none |
-| H-7 | Terminal UI (`ratatui` with `crossterm`) | DEC-5 | Full-window TUI that picks local and Android files and folders, shows the planned `Diff` before running, and monitors transfers (per-file state, bytes, errors, cancel); built on the existing planner and `AdbBackend`; follows `agents/tui.md` (help options, manpage, HTML help, resize handling, keyboard map, `NO_COLOR`, terminal restore on exit and signals, non-interactive fallback); theme colors from config; tests drive it with a fake backend; spec section added | H-5, H-6; needs an `AdbBackend` transfer-progress hook, since the native backend reports none |
+| H-7 | Terminal UI (`ratatui` with `crossterm`) | DEC-5 | Full-window TUI that picks local and Android files and folders, shows the planned `Diff` before running, and monitors transfers (per-file state, bytes, errors, cancel); built on the existing planner and `AdbBackend`; follows `agents/tui.md` (help options, manpage, HTML help, resize handling, keyboard map, `NO_COLOR`, terminal restore on exit and signals, non-interactive fallback); theme colors from config; tests drive it with a fake backend; spec section added | H-5; needs an `AdbBackend` transfer-progress hook, since the native backend reports none |
 
 ## 5. Decisions needed
 
@@ -66,8 +64,6 @@ Owner of every item: Byron Scott Jones, with an AI agent assisting.
   user who then drops the flag runs a real sync.
 - Two dependency advisories are accepted until 2027-02-17 (DEC-6). Re-check
   `adb_client` releases for a fixed `rsa` and a maintained time library.
-- `--no-color` cannot be combined with `-v` or `-q` (H-6).
-- Logs go to stdout, not stderr (H-6).
 - Real-device behavior is verified only by the manual procedure in
   `docs/developer-guide.md`. No automated device test exists.
 - The native backend reports no transfer progress.
@@ -91,6 +87,11 @@ Owner of every item: Byron Scott Jones, with an AI agent assisting.
   target is untested. Install it and run it once, or drop the target.
 - `make release/package` names the binary with `git describe`, which reads
   `-dirty` in an unclean tree and a short commit id when no tag exists.
+
+- Color on a terminal is verified by hand (the sandbox cannot open a pseudo
+  terminal), not by an automated test; the rules are unit tested.
+- The config file has no environment-specific layer yet, so `ADBSYNC_LOG` is
+  the only `ADBSYNC_*` variable until H-5.
 
 ## 7. Environment and access notes
 

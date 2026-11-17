@@ -12,6 +12,39 @@ and merger). Git aliases: "Byron Scott Jones @ Elsevier" and the
 
 ---
 
+## feat/logging-levels: named log levels, stderr, and color rules
+
+- Branch: `feat/logging-levels`, base `main`
+- Entry written: 2026-11-17T22:54:18Z
+- Worked on by: Byron Scott Jones (owner, reviewer); Claude Sonnet 5.5, via
+  Claude Code (author)
+- What it did:
+  - Added the levels `none`, `minimal`, `normal` (the default, and the output
+    of earlier versions), and `verbose`, chosen with `--log-level`, the
+    `ADBSYNC_LOG` variable, or `[logging] level` in the config file, in that
+    order of precedence. `-v` is `verbose`, `-q` is `minimal`, and `-qq` is
+    `none`.
+  - `--no-color` now works with every level. Color is also off for a non-empty
+    `NO_COLOR`, `TERM=dumb`, and when standard error is not a terminal.
+  - **Behavior change:** logs now go to standard error instead of standard
+    output. A script that read the trees or `SYNCING` lines from stdout must
+    read stderr.
+  - The config file is read before logging starts, so the config key takes
+    effect.
+  - A bad `ADBSYNC_LOG` value is an error that does not echo the value.
+- Spec and docs: `ENGINEERING.md` REQ-LOG-1, REQ-LOG-2, sections 3.1 to 3.3
+  and 3.5, DEC-2; README; `HANDOFF.md` H-6 removed.
+- Verification: unit tests for level resolution and color rules; 23 new
+  integration test cases drive the real binary through every level, every source,
+  the precedence order, and error cases. Mutating the code (logs to stdout,
+  `minimal` set to `info`) made them fail. Color was checked on a real
+  pseudo terminal in a temporary copy of the project: on by default, off for
+  `--no-color`, `NO_COLOR=1`, and `TERM=dumb`, and an empty `NO_COLOR` is
+  ignored. Not exercised: Windows, and color through the automated tests
+  (they run without a terminal).
+
+---
+
 ## chore/makefile-standard-layout: Makefile to the standard layout
 
 - Branch: `chore/makefile-standard-layout`, base `main`

@@ -1,7 +1,7 @@
 # ENGINEERING: adb-sync-rs
 
 - Status: active development, pre-1.0
-- Last reviewed against the code: 2026-11-17T22:47:41Z
+- Last reviewed against the code: 2026-11-17T22:54:18Z
 - Base branch: `main`
 - Audience: engineers and agents who must understand, rebuild, or extend the
   project without having seen the code.
@@ -66,8 +66,12 @@ Non-goals:
   external backend unless `--no-adb-fallback` is given.
 - REQ-CFG-1: ADB settings MUST be readable from a TOML file; command line
   values MUST override file values.
-- REQ-LOG-1: Diagnostic output MUST go through `tracing`, with levels
-  selectable from the command line.
+- REQ-LOG-1: Diagnostic output MUST go through `tracing`, to standard error,
+  with the named levels `none`, `minimal`, `normal`, and `verbose` selectable
+  from the command line, the environment, and the config file (3.5).
+- REQ-LOG-2: Color MUST be off when `--no-color` is given, `NO_COLOR` is
+  non-empty, `TERM` is `dumb`, or standard error is not a terminal, and
+  `--no-color` MUST work with every level.
 
 ### Non-functional
 
@@ -112,29 +116,31 @@ Non-goals:
 | `--adb-bin PATH` | External `adb` executable | discovery (3.4) |
 | `--adb-flag FLAG` | Extra `adb` flag without the dash, repeatable | none |
 | `--adb-option OPT VALUE` | Extra `adb` option and value, repeatable | none |
-| `-v`, `--verbose` | Debug logging | off |
-| `-q`, `--quiet` | Less logging; repeat for less (see 3.5) | off |
-| `--no-color` | Disable ANSI color in logs | color on |
+| `--log-level LEVEL` | `none`, `minimal`, `normal`, or `verbose` (3.5) | `normal` |
+| `-v`, `--verbose` | Same as `--log-level verbose` | off |
+| `-q`, `--quiet` | Same as `--log-level minimal`; `-qq` is `none` | off |
+| `--no-color` | Disable ANSI color in logs (3.5) | color on a terminal |
 | `-V`, `--version`, `-h`, `--help` | Standard clap output | |
 
-`-v`, `-q`, and `--no-color` are one mutually exclusive group in the current
-code. Exception: this prevents `--no-color -v`; tracked as HANDOFF item H-6.
+`--log-level`, `-v`, and `-q` choose the level, so at most one may be given.
+`--no-color` may accompany any of them.
 
 ### 3.2 Exit codes and streams
 
 - Exit 0: success.
 - Exit 1: a runtime error. The message `error: <message>` is written to stderr.
 - Exit 2: a usage error reported by clap.
-- Log output from `tracing` is written to stdout (the `tracing-subscriber`
-  default writer). Exception: guidance prefers stderr for diagnostics; tracked
-  as HANDOFF item H-6.
+- Log output from `tracing` is written to stderr. Standard output carries only
+  program results, and there are none yet. Versions before this change wrote
+  logs to stdout.
 
 ### 3.3 Configuration file
 
 TOML, with unknown keys rejected. All keys are under `[adb]`, kebab-case:
 `backend`, `transport`, `address`, `private-key`, `usb-vendor-id`,
 `usb-product-id`, `fallback-external`, `external-bin`, `external-flags`,
-`external-options` (array of `[option, value]` pairs), `encoding`.
+`external-options` (array of `[option, value]` pairs), `encoding`. The
+`[logging]` table has one key, `level` (3.5).
 
 Discovery order, first existing file wins, when `--config` is absent:
 
@@ -165,16 +171,25 @@ then `ANDROID_HOME`, then `PATH`. If none exists the error is
 
 ### 3.5 Logging levels
 
-| Flags | `tracing` level |
-| --- | --- |
-| none | `info` |
-| `-v` | `debug` |
-| `-q` | `warn` |
-| `-qq`, `-qqq` | `error` |
-| `-qqqq` or more | `off` |
+| Level | `tracing` filter | Shows |
+| --- | --- | --- |
+| `none` | `off` | Nothing. Failures still print `error: <message>` and exit 1. |
+| `minimal` | `warn` | Warnings, such as an ignored symlink or a skipped directory |
+| `normal` (default) | `info` | The trees, `SYNCING`, each removal and copy, and warnings |
+| `verbose` | `debug` | Everything in `normal`, plus debug detail |
 
-Exception: DEC-2 requires named levels (none, minimal, verbose); not yet
-implemented, tracked as HANDOFF item H-6.
+The level comes from the first of these that is set:
+
+1. `--log-level`, `-v`, or `-q`.
+2. The `ADBSYNC_LOG` environment variable (a level name, any case; an empty
+   value is ignored; an invalid value is an error that does not repeat it).
+3. `level` in the `[logging]` table of the config file (3.3).
+4. `normal`.
+
+`-v` means `verbose`, `-q` means `minimal`, and `-qq` or more means `none`.
+
+Color is used only when standard error is a terminal, `--no-color` is absent,
+`NO_COLOR` is unset or empty, and `TERM` is not `dumb` (REQ-LOG-2).
 
 ## 4. Data
 
@@ -472,8 +487,9 @@ test, and each unhappy path of the planner is covered.
   README state Apache-2.0.
 - DEC-2 (Logging): `tracing` stays the logging layer, with named verbosity
   levels `none`, `minimal`, and `verbose` added (owner decision, 2026-11-17).
-  Alternative: replace with OpenTelemetry. Consequence: the current `-q`/`-v`
-  counts stay until the named levels are implemented (H-6).
+  Alternative: replace with OpenTelemetry. Consequence: implemented in 3.5. A
+  fourth level, `normal`, names the previous default so that output does not
+  change unless a level is chosen; logs moved from stdout to stderr.
 - DEC-3 (Config layout): Follow `agents/configuration.md`: six-level
   precedence, `adbsync_config*.toml` names, platform paths, `ADBSYNC_*`
   environment variables, and a default-file generator. The current file names

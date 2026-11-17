@@ -1,5 +1,6 @@
 use crate::adb::{AdbBackendKind, AdbTransportKind};
 use crate::error::{Error, Result};
+use crate::logging::LogLevel;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -7,6 +8,14 @@ use std::path::{Path, PathBuf};
 #[serde(default, deny_unknown_fields)]
 pub struct FileConfig {
     pub adb: AdbFileConfig,
+    pub logging: LoggingFileConfig,
+}
+
+/// The `[logging]` table: `level` is `none`, `minimal`, `normal`, or `verbose`.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LoggingFileConfig {
+    pub level: Option<LogLevel>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

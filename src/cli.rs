@@ -1,7 +1,9 @@
 use crate::adb::{AdbBackendKind, AdbRuntimeConfig, AdbTransportKind, find_adb_executable};
 use crate::config_file::load_config;
 use crate::error::{Error, Result};
+use crate::logging::{LOG_LEVEL_VARIABLE, LogLevel, LogSettings, color_enabled, resolve_level};
 use clap::{Args, Parser, Subcommand};
+use std::io::IsTerminal;
 use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
@@ -85,17 +87,47 @@ pub struct Cli {
     pub direction: DirectionArgs,
 }
 
+/// Options that control logging. `--log-level`, `-v`, and `-q` each choose
+/// the level, so at most one may be given; `--no-color` works with any of them.
 #[derive(Debug, Args)]
-#[group(multiple = false)]
 pub struct LoggingArgs {
-    #[arg(long = "no-color")]
+    #[arg(
+        long = "log-level",
+        value_enum,
+        value_name = "LEVEL",
+        conflicts_with_all = ["verbose", "quiet"],
+        help = "Log level: none, minimal, normal (default), or verbose"
+    )]
+    pub log_level: Option<LogLevel>,
+
+    #[arg(long = "no-color", help = "Disable ANSI color in logs")]
     pub no_color: bool,
 
-    #[arg(short = 'v', long = "verbose", action = clap::ArgAction::Count)]
+    #[arg(
+        short = 'v',
+        long = "verbose",
+        action = clap::ArgAction::Count,
+        conflicts_with = "quiet",
+        help = "Same as --log-level verbose"
+    )]
     pub verbose: u8,
 
-    #[arg(short = 'q', long = "quiet", action = clap::ArgAction::Count)]
+    #[arg(
+        short = 'q',
+        long = "quiet",
+        action = clap::ArgAction::Count,
+        help = "Same as --log-level minimal; repeat (-qq) for none"
+    )]
     pub quiet: u8,
+}
+
+impl LoggingArgs {
+    /// The level the command line asked for, if any.
+    #[must_use]
+    pub fn requested_level(&self) -> Option<LogLevel> {
+        self.log_level
+            .or_else(|| LogLevel::from_counts(self.verbose, self.quiet))
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -132,6 +164,7 @@ pub struct Config {
     pub skip_permission_denied: bool,
     pub adb: AdbRuntimeConfig,
     pub direction: Direction,
+    pub log: LogSettings,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -151,6 +184,7 @@ impl Cli {
     pub fn into_config(mut self) -> Result<Config> {
         let file_config = load_config(self.config.as_deref())?;
         let adb_file = file_config.adb;
+        let log = resolve_log_settings(&self.logging, file_config.logging.level)?;
 
         for path in &self.exclude_from {
             let contents = std::fs::read_to_string(path)?;
@@ -222,8 +256,28 @@ impl Cli {
             skip_permission_denied: self.skip_permission_denied,
             adb,
             direction,
+            log,
         })
     }
+}
+
+fn resolve_log_settings(
+    logging: &LoggingArgs,
+    file_level: Option<LogLevel>,
+) -> Result<LogSettings> {
+    let environment = std::env::var(LOG_LEVEL_VARIABLE).ok();
+    let level = resolve_level(
+        logging.requested_level(),
+        environment.as_deref(),
+        file_level,
+    )?;
+    let color = color_enabled(
+        logging.no_color,
+        std::env::var_os("NO_COLOR").as_deref(),
+        std::env::var_os("TERM").as_deref(),
+        std::io::stderr().is_terminal(),
+    );
+    Ok(LogSettings { level, color })
 }
 
 fn build_external_adb_arguments(
