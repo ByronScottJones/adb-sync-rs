@@ -816,6 +816,56 @@ fn a_bad_environment_level_is_a_usage_failure_that_hides_the_value() {
 }
 
 #[test]
+fn a_non_unicode_environment_level_is_rejected_and_a_flag_still_overrides_it() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let fixture = Fixture::new();
+    let invalid = OsStr::from_bytes(b"loud\xff-secret");
+
+    fixture
+        .command(&[])
+        .env("ADBSYNC_LOG", invalid)
+        .args(["push", "/nonexistent", "/sdcard/dst"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("ADBSYNC_LOG must be one of"))
+        .stderr(predicate::str::contains("secret").not());
+
+    fixture
+        .command(&["--log-level", "verbose"])
+        .env("ADBSYNC_LOG", invalid)
+        .args(["push", "/nonexistent", "/sdcard/dst"])
+        .assert()
+        .stderr(predicate::str::contains("ADBSYNC_LOG must be one of").not());
+}
+
+#[test]
+fn config_parse_errors_name_the_file_and_place_but_never_echo_values() {
+    // ENGINEERING.md section 7: config values are not echoed in errors.
+    for contents in [
+        "[logging]\nlevel = \"loud-secret\"\n",
+        "[adb]\naddress = 12345678\n",
+        "[adb]\nbackend = \"secret-backend\"\n",
+    ] {
+        let fixture = Fixture::new();
+        let config = fixture.scratch.path().join("config.toml");
+        fs::write(&config, contents).unwrap();
+
+        fixture
+            .command(&["--config", config.to_str().unwrap()])
+            .args(["push", "/nonexistent", "/sdcard/dst"])
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("failed to parse config"))
+            .stderr(predicate::str::contains("config.toml"))
+            .stderr(predicate::str::contains("line 2"))
+            .stderr(predicate::str::contains("secret").not())
+            .stderr(predicate::str::contains("12345678").not());
+    }
+}
+
+#[test]
 fn config_file_sets_the_log_level_and_the_environment_overrides_it() {
     let fixture = Fixture::new();
     let config = fixture.scratch.path().join("config.toml");

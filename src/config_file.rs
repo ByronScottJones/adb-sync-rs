@@ -49,7 +49,26 @@ pub fn load_config(explicit_path: Option<&Path>) -> Result<FileConfig> {
         path: path.clone(),
         source,
     })?;
-    toml::from_str(&contents).map_err(|source| Error::ConfigParse { path, source })
+    toml::from_str(&contents).map_err(|source| Error::ConfigParse {
+        path,
+        location: error_location(&contents, &source),
+    })
+}
+
+/// Describes where a parse error is, as ` at line N, column M`, without any of
+/// the text, which can hold a rejected value.
+fn error_location(contents: &str, error: &toml::de::Error) -> String {
+    let Some(span) = error.span() else {
+        return String::new();
+    };
+    let before = &contents[..span.start.min(contents.len())];
+    let line = before.matches('\n').count() + 1;
+    let column = before
+        .rsplit('\n')
+        .next()
+        .map_or(0, |text| text.chars().count())
+        + 1;
+    format!(" at line {line}, column {column}")
 }
 
 fn config_path(explicit_path: Option<&Path>) -> Option<PathBuf> {

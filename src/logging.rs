@@ -73,18 +73,23 @@ pub struct LogSettings {
 /// Returns an error when `environment` is not a level name.
 pub fn resolve_level(
     requested: Option<LogLevel>,
-    environment: Option<&str>,
+    environment: Option<&OsStr>,
     file: Option<LogLevel>,
 ) -> Result<LogLevel> {
     if let Some(level) = requested {
         return Ok(level);
     }
     if let Some(value) = environment.filter(|value| !value.is_empty()) {
-        return LogLevel::from_str(value, true).map_err(|_not_a_level| {
-            Error::Message(format!(
-                "{LOG_LEVEL_VARIABLE} must be one of: none, minimal, normal, verbose"
-            ))
-        });
+        // A value that is not valid Unicode is an invalid level, not an unset
+        // variable, and neither case echoes the value.
+        return value
+            .to_str()
+            .and_then(|text| LogLevel::from_str(text, true).ok())
+            .ok_or_else(|| {
+                Error::Message(format!(
+                    "{LOG_LEVEL_VARIABLE} must be one of: none, minimal, normal, verbose"
+                ))
+            });
     }
     Ok(file.unwrap_or_default())
 }
@@ -153,6 +158,20 @@ mod tests {
         assert_eq!(LogLevel::from_counts(verbose, quiet), want);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_non_unicode_environment_value_is_an_invalid_level() {
+        use std::os::unix::ffi::OsStrExt;
+        let value = OsStr::from_bytes(b"loud\xff-secret");
+        let error = resolve_level(None, Some(value), Some(LogLevel::Minimal)).unwrap_err();
+        assert!(error.to_string().contains("ADBSYNC_LOG"));
+        assert!(!error.to_string().contains("secret"));
+        assert_eq!(
+            resolve_level(Some(LogLevel::None), Some(value), None).unwrap(),
+            LogLevel::None
+        );
+    }
+
     #[test]
     fn the_default_level_is_normal() {
         assert_eq!(resolve_level(None, None, None).unwrap(), LogLevel::Normal);
@@ -162,7 +181,7 @@ mod tests {
     fn the_command_line_beats_the_environment_and_the_file() {
         let level = resolve_level(
             Some(LogLevel::None),
-            Some("verbose"),
+            Some(OsStr::new("verbose")),
             Some(LogLevel::Minimal),
         );
         assert_eq!(level.unwrap(), LogLevel::None);
@@ -170,7 +189,7 @@ mod tests {
 
     #[test]
     fn the_environment_beats_the_file() {
-        let level = resolve_level(None, Some("verbose"), Some(LogLevel::Minimal));
+        let level = resolve_level(None, Some(OsStr::new("verbose")), Some(LogLevel::Minimal));
         assert_eq!(level.unwrap(), LogLevel::Verbose);
     }
 
@@ -182,21 +201,21 @@ mod tests {
 
     #[test]
     fn an_empty_environment_value_is_ignored() {
-        let level = resolve_level(None, Some(""), Some(LogLevel::Minimal));
+        let level = resolve_level(None, Some(OsStr::new("")), Some(LogLevel::Minimal));
         assert_eq!(level.unwrap(), LogLevel::Minimal);
     }
 
     #[test]
     fn environment_levels_are_case_insensitive() {
         assert_eq!(
-            resolve_level(None, Some("VERBOSE"), None).unwrap(),
+            resolve_level(None, Some(OsStr::new("VERBOSE")), None).unwrap(),
             LogLevel::Verbose
         );
     }
 
     #[test]
     fn a_bad_environment_value_is_an_error_that_does_not_echo_it() {
-        let error = resolve_level(None, Some("loud-secret"), None).unwrap_err();
+        let error = resolve_level(None, Some(OsStr::new("loud-secret")), None).unwrap_err();
         let message = error.to_string();
         assert!(message.contains("ADBSYNC_LOG"));
         assert!(!message.contains("loud-secret"));

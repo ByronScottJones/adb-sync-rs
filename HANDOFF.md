@@ -6,12 +6,12 @@ the specification is [`ENGINEERING.md`](ENGINEERING.md).
 
 ## 1. Status
 
-- Last updated: 2026-11-17T22:58:46Z
+- Last updated: 2026-11-18T01:58:58Z
 - In flight: the branch `feat/logging-levels` (named log levels, logs on
   stderr, color rules; item H-6, DEC-2). Its work is complete and verified. The
   owner requested a GitHub Copilot review, whose comments have not been read, so
   review follow-up may still be needed. Nothing else is open.
-- Results last verified 2026-11-17T22:58:46Z:
+- Results last verified 2026-11-18T01:58:58Z:
   - `cargo fmt --all -- --check`: passes.
   - `cargo clippy --workspace --all-targets --all-features -- -D warnings`:
     passes.

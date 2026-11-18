@@ -265,7 +265,7 @@ fn resolve_log_settings(
     logging: &LoggingArgs,
     file_level: Option<LogLevel>,
 ) -> Result<LogSettings> {
-    let environment = std::env::var(LOG_LEVEL_VARIABLE).ok();
+    let environment = std::env::var_os(LOG_LEVEL_VARIABLE);
     let level = resolve_level(
         logging.requested_level(),
         environment.as_deref(),

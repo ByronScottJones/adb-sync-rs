@@ -25,11 +25,10 @@ pub enum Error {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("failed to parse config {path:?}: {source}")]
-    ConfigParse {
-        path: PathBuf,
-        source: toml::de::Error,
-    },
+    /// The message gives the place but never the text, because the parser's
+    /// own message and source excerpt can quote a rejected value.
+    #[error("failed to parse config {path:?}{location}: a key is unknown or a value is invalid")]
+    ConfigParse { path: PathBuf, location: String },
     #[error(
         "refusing to overwrite {destination_kind} {destination} with {source_kind} {source_path}; use --force if this is intended"
     )]

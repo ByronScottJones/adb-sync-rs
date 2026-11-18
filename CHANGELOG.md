@@ -32,6 +32,10 @@ and merger). Git aliases: "Byron Scott Jones @ Elsevier" and the
   - The config file is read before logging starts, so the config key takes
     effect.
   - A bad `ADBSYNC_LOG` value is an error that does not echo the value.
+  - Review follow-up: a config parse error no longer echoes the rejected value
+    (it gives path, line, and column only), and an `ADBSYNC_LOG` value that is
+    not valid Unicode is now rejected instead of treated as unset. Each has a
+    regression test that failed before the fix.
 - Spec and docs: `ENGINEERING.md` REQ-LOG-1, REQ-LOG-2, sections 3.1 to 3.3
   and 3.5, DEC-2; README; `HANDOFF.md` H-6 removed.
 - Verification: unit tests for level resolution and color rules; 23 new

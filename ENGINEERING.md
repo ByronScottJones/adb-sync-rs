@@ -1,7 +1,7 @@
 # ENGINEERING: adb-sync-rs
 
 - Status: active development, pre-1.0
-- Last reviewed against the code: 2026-11-17T22:54:18Z
+- Last reviewed against the code: 2026-11-18T01:58:58Z
 - Base branch: `main`
 - Audience: engineers and agents who must understand, rebuild, or extend the
   project without having seen the code.
@@ -371,7 +371,9 @@ native backend because `adb_client` exposes no progress callback.
   (REQ-NFR-2); the planner refuses type overwrites and symlink destinations; destructive behavior needs
   explicit flags; `--dry-run` is available everywhere.
 - No secrets are logged. Config values are not echoed in errors beyond the file
-  path.
+  path. A config parse error gives the path, line, and column only, never the
+  parser's message or excerpt; an `ADBSYNC_LOG` value that is not valid Unicode
+  is an invalid level and is not echoed.
 - Supply chain: `Cargo.lock` is committed and `deny.toml` sets the policy
   (advisories, licenses, bans, sources). Two advisories are accepted with an
   owner and a review date of 2027-02-17: RUSTSEC-2023-0071 (`rsa` 0.9.x, used
@@ -392,7 +394,7 @@ messages:
 | `AdbNotFound` | `adb executable not found; set --adb-bin or ADB` |
 | `AdbConfig` | `invalid adb configuration: {message}` |
 | `NativeAdb` | `native adb backend failed: {message}` |
-| `ConfigRead`, `ConfigParse` | `failed to read config {path:?}: ...`, `failed to parse config {path:?}: ...` |
+| `ConfigRead`, `ConfigParse` | `failed to read config {path:?}: ...`, `failed to parse config {path:?} at line N, column M: ...` |
 | `RefuseOverwrite` | `refusing to overwrite {kind} {dest} with {kind} {src}; use --force if this is intended` |
 | `DestinationSymlink` | `destination is a symlink: {path}; refusing because the target behavior is ambiguous` |
 | `InvalidExcludePattern`, `Encoding`, `Message`, `Io` | as named |
