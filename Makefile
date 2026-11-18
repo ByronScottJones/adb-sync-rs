@@ -38,6 +38,8 @@ REPORT_DIR ?= $(ARTIFACT_DIR)/reports
 CARGO ?= cargo
 # Pinned so every machine builds the same SBOM (see sbom/install).
 CARGO_CYCLONEDX_VERSION ?= 0.5.10
+# Pinned so the Markdown lint gives the same result everywhere (see docs/check).
+MARKDOWNLINT_VERSION ?= 0.24.0
 
 # Build mode: debug or release
 BUILD_TYPE ?= debug
@@ -177,6 +179,15 @@ check: fmt/check lint test
 changelog/status:
 	@scripts/changelog-status.sh
 
+## Check the living documents: Markdown lint, then tests/docs.rs and tests/spec.rs
+docs/check: guard/tool-npx guard/tool-cargo
+	npx --yes markdownlint-cli2@$(MARKDOWNLINT_VERSION)
+	$(CARGO_RUN) test --workspace --test docs --test spec --all-features $(CARGO_LOCKED) $(CARGO_COLOR)
+
+## Print the current UTC time; with ARGS=--apply, write it into the three document stamps
+docs/stamp:
+	@scripts/docs-stamp.sh $(ARGS)
+
 # ----------------------------------------------------------------------
 # 7. Container & DevOps Commands
 # ----------------------------------------------------------------------
@@ -231,7 +242,7 @@ ci/deps: deps
 
 ## CI: check formatting and lint with warnings as errors
 ci/lint: WERROR=1 FROZEN=1
-ci/lint: fmt/check lint
+ci/lint: fmt/check lint docs/check
 
 ## CI: audit dependencies (needs cargo-deny)
 ci/audit: deny
@@ -278,7 +289,7 @@ purge: guard/env-CONFIRM
 .PHONY: help
 .PHONY: deps build build/debug build/release install uninstall all doc
 .PHONY: run run/debug run/release
-.PHONY: fmt fmt/check lint test test/unit test/integration test/doc coverage deny check changelog/status
+.PHONY: fmt fmt/check lint test test/unit test/integration test/doc coverage deny check changelog/status docs/check docs/stamp
 .PHONY: release/package release/checksums release/verify libs-version sbom sbom/install sbom-for-release
 .PHONY: ci/deps ci/lint ci/audit ci/test ci/build ci/package ci/all
 .PHONY: clean distclean purge
