@@ -74,6 +74,8 @@ impl Fixture {
             .current_dir(self.local.path())
             .env_remove("ADB")
             .env_remove("XDG_CONFIG_HOME")
+            .env_remove("ADBSYNC_LOG")
+            .env_remove("NO_COLOR")
             .env("HOME", self.scratch.path())
             .env("FAKE_ADB_ROOT", self.device.path())
             .env("FAKE_ADB_LOG", self.log_path())
@@ -620,6 +622,9 @@ fn missing_adb_executable_exits_with_an_error() {
 #[case::unknown_flag(&["--no-such-flag", "push", "a", "b"])]
 #[case::missing_paths(&["push"])]
 #[case::conflicting_log_flags(&["-v", "-q", "push", "a", "b"])]
+#[case::level_with_verbose(&["--log-level", "none", "-v", "push", "a", "b"])]
+#[case::level_with_quiet(&["--log-level", "none", "-q", "push", "a", "b"])]
+#[case::unknown_level(&["--log-level", "loud", "push", "a", "b"])]
 fn usage_errors_exit_with_status_2(#[case] arguments: &[&str]) {
     cargo_bin_cmd!("adbsync").args(arguments).assert().code(2);
 }
@@ -681,6 +686,218 @@ fn config_file_with_unknown_key_is_rejected() {
         .assert()
         .code(1)
         .stderr(predicate::str::contains("failed to parse config"));
+}
+
+/// Output from a push of one file and one symlink, which logs at every level:
+/// the `SYNCING` banner at `normal`, a debug line at `verbose`, and a warning
+/// about the ignored symlink at `minimal` and above.
+struct LoggedRun {
+    stdout: String,
+    stderr: String,
+    code: Option<i32>,
+}
+
+impl Fixture {
+    fn logged_run(&self, flags: &[&str], environment: &[(&str, &str)]) -> LoggedRun {
+        self.put_local("src/a.txt", "alpha", BASE);
+        symlink("a.txt", self.local_path("src/link.txt")).unwrap();
+        let source = format!("{}/", self.local_path("src").display());
+        let mut command = self.command(flags);
+        for (name, value) in environment {
+            command.env(name, value);
+        }
+        let output = command
+            .args(["push", &source, "/sdcard/dst"])
+            .output()
+            .unwrap();
+        LoggedRun {
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            code: output.status.code(),
+        }
+    }
+}
+
+const BANNER: &str = "SYNCING";
+const DEBUG_LINE: &str = "Exclude patterns";
+const WARNING: &str = "Ignoring symlink";
+
+#[rstest]
+#[case::default(&[], &[], true, false, true)]
+#[case::none(&["--log-level", "none"], &[], false, false, false)]
+#[case::minimal(&["--log-level", "minimal"], &[], false, false, true)]
+#[case::normal(&["--log-level", "normal"], &[], true, false, true)]
+#[case::verbose(&["--log-level", "verbose"], &[], true, true, true)]
+#[case::dash_v(&["-v"], &[], true, true, true)]
+#[case::dash_q(&["-q"], &[], false, false, true)]
+#[case::dash_qq(&["-qq"], &[], false, false, false)]
+#[case::environment(&[], &[("ADBSYNC_LOG", "verbose")], true, true, true)]
+#[case::environment_none(&[], &[("ADBSYNC_LOG", "none")], false, false, false)]
+#[case::flag_beats_environment(&["--log-level", "verbose"], &[("ADBSYNC_LOG", "none")], true, true, true)]
+#[case::dash_q_beats_environment(&["-q"], &[("ADBSYNC_LOG", "verbose")], false, false, true)]
+fn log_levels_control_what_is_reported(
+    #[case] flags: &[&str],
+    #[case] environment: &[(&str, &str)],
+    #[case] banner: bool,
+    #[case] debug: bool,
+    #[case] warning: bool,
+) {
+    // DEC-2
+    let run = Fixture::new().logged_run(flags, environment);
+
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(
+        run.stderr.contains(BANNER),
+        banner,
+        "banner: {}",
+        run.stderr
+    );
+    assert_eq!(
+        run.stderr.contains(DEBUG_LINE),
+        debug,
+        "debug: {}",
+        run.stderr
+    );
+    assert_eq!(
+        run.stderr.contains(WARNING),
+        warning,
+        "warning: {}",
+        run.stderr
+    );
+    assert_eq!(run.stdout, "", "logs must not go to stdout");
+}
+
+#[rstest]
+#[case::default(&[], &[])]
+#[case::no_color_flag(&["--no-color", "--log-level", "verbose"], &[])]
+#[case::no_color_variable(&[], &[("NO_COLOR", "1")])]
+fn logs_carry_no_color_codes_when_stderr_is_not_a_terminal(
+    #[case] flags: &[&str],
+    #[case] environment: &[(&str, &str)],
+) {
+    let run = Fixture::new().logged_run(flags, environment);
+
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(!run.stderr.contains('\u{1b}'), "{:?}", run.stderr);
+}
+
+#[test]
+fn no_color_works_with_every_log_level() {
+    for level in ["none", "minimal", "normal", "verbose"] {
+        let run = Fixture::new().logged_run(&["--no-color", "--log-level", level], &[]);
+        assert_eq!(run.code, Some(0), "{level}: {}", run.stderr);
+    }
+}
+
+#[test]
+fn failures_are_reported_even_when_the_level_is_none() {
+    let fixture = Fixture::new();
+
+    fixture
+        .command(&["--log-level", "none"])
+        .args(["push", "/nonexistent", "/sdcard/dst"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::starts_with("error: "));
+}
+
+#[test]
+fn a_bad_environment_level_is_a_usage_failure_that_hides_the_value() {
+    let fixture = Fixture::new();
+
+    fixture
+        .command(&[])
+        .env("ADBSYNC_LOG", "loud-secret")
+        .args(["push", "/nonexistent", "/sdcard/dst"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("ADBSYNC_LOG must be one of"))
+        .stderr(predicate::str::contains("loud-secret").not());
+}
+
+#[test]
+fn a_non_unicode_environment_level_is_rejected_and_a_flag_still_overrides_it() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let fixture = Fixture::new();
+    let invalid = OsStr::from_bytes(b"loud\xff-secret");
+
+    fixture
+        .command(&[])
+        .env("ADBSYNC_LOG", invalid)
+        .args(["push", "/nonexistent", "/sdcard/dst"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("ADBSYNC_LOG must be one of"))
+        .stderr(predicate::str::contains("secret").not());
+
+    fixture
+        .command(&["--log-level", "verbose"])
+        .env("ADBSYNC_LOG", invalid)
+        .args(["push", "/nonexistent", "/sdcard/dst"])
+        .assert()
+        .stderr(predicate::str::contains("ADBSYNC_LOG must be one of").not());
+}
+
+#[test]
+fn config_parse_errors_name_the_file_and_place_but_never_echo_values() {
+    // ENGINEERING.md section 7: config values are not echoed in errors.
+    for contents in [
+        "[logging]\nlevel = \"loud-secret\"\n",
+        "[adb]\naddress = 12345678\n",
+        "[adb]\nbackend = \"secret-backend\"\n",
+    ] {
+        let fixture = Fixture::new();
+        let config = fixture.scratch.path().join("config.toml");
+        fs::write(&config, contents).unwrap();
+
+        fixture
+            .command(&["--config", config.to_str().unwrap()])
+            .args(["push", "/nonexistent", "/sdcard/dst"])
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("failed to parse config"))
+            .stderr(predicate::str::contains("config.toml"))
+            .stderr(predicate::str::contains("line 2"))
+            .stderr(predicate::str::contains("secret").not())
+            .stderr(predicate::str::contains("12345678").not());
+    }
+}
+
+#[test]
+fn config_file_sets_the_log_level_and_the_environment_overrides_it() {
+    let fixture = Fixture::new();
+    let config = fixture.scratch.path().join("config.toml");
+    fs::write(&config, "[logging]\nlevel = \"minimal\"\n").unwrap();
+    let config = config.to_str().unwrap();
+
+    let from_file = fixture.logged_run(&["--config", config], &[]);
+    assert!(!from_file.stderr.contains(BANNER), "{}", from_file.stderr);
+    assert!(from_file.stderr.contains(WARNING), "{}", from_file.stderr);
+
+    let overridden =
+        Fixture::new().logged_run(&["--config", config], &[("ADBSYNC_LOG", "verbose")]);
+    assert!(overridden.stderr.contains(BANNER), "{}", overridden.stderr);
+}
+
+#[test]
+fn config_file_with_an_unknown_logging_key_or_level_is_rejected() {
+    for contents in [
+        "[logging]\nlevl = \"none\"\n",
+        "[logging]\nlevel = \"loud\"\n",
+    ] {
+        let fixture = Fixture::new();
+        let config = fixture.scratch.path().join("config.toml");
+        fs::write(&config, contents).unwrap();
+
+        fixture
+            .command(&["--config", config.to_str().unwrap()])
+            .args(["push", "/nonexistent", "/sdcard/dst"])
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("failed to parse config"));
+    }
 }
 
 /// Flags that select the native backend over Wi-Fi at a port nothing listens on.

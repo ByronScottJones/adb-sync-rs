@@ -85,6 +85,16 @@ adbsync --dry-run push ./photos /sdcard/Pictures/photos
 - `--adb-option OPTION VALUE`: pass an ADB option such as `-s SERIAL`.
 - `--adb-flag FLAG`: pass an ADB flag such as `-d`.
 - `--skip-permission-denied`: skip inaccessible directories instead of failing.
+- `--log-level none|minimal|normal|verbose`: how much to report. `normal` is the
+  default and shows the trees and each action; `minimal` shows warnings only;
+  `none` shows nothing, though failures still print `error: ...`. `-v` means
+  `verbose`, `-q` means `minimal`, and `-qq` means `none`.
+- `--no-color`: turn off color. Color is also off when `NO_COLOR` is set, when
+  `TERM=dumb`, and when output is not a terminal.
+
+Logs go to standard error, so `adbsync ... 2>sync.log` saves them. The level
+can also be set with the `ADBSYNC_LOG` environment variable or `level` under
+`[logging]` in the config file; a command line option wins.
 
 ## Config File
 
