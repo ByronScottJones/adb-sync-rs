@@ -1,7 +1,7 @@
 # ENGINEERING: adb-sync-rs
 
 - Status: active development, pre-1.0
-- Last reviewed against the code: 2026-11-18T02:05:05Z
+- Last reviewed against the code: 2026-11-18T02:45:38Z
 - Base branch: `main`
 - Audience: engineers and agents who must understand, rebuild, or extend the
   project without having seen the code.
@@ -351,6 +351,7 @@ The planner does not depend on subprocesses, filesystems, or the network.
 | `.github/workflows/ci.yml` | CI, manual by default; calls the `ci/*` Makefile targets |
 | `Makefile` | Task runner (twelve-section layout) |
 | `scripts/libs-version.sh`, `scripts/sbom.sh`, `scripts/checksums.sh`, `scripts/changelog-status.sh`, `scripts/docs-stamp.sh` | Logic behind the Makefile targets of the same names |
+| `scripts/install-handoff-skill.sh` | Installs the `handoff` skill (`docs/handoff-skill.md`) at user level, outside the agent sandbox |
 | `scripts/githooks/pre-commit` | Pre-commit hook: fmt, clippy, deny, tests |
 
 Key types: `Cli` and `Config` (options), `AdbRuntimeConfig` (backend options),

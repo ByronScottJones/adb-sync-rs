@@ -6,12 +6,12 @@ the specification is [`ENGINEERING.md`](ENGINEERING.md).
 
 ## 1. Status
 
-- Last updated: 2026-11-18T02:05:05Z
+- Last updated: 2026-11-18T02:45:38Z
 - In flight: the branch `feat/handoff-tooling` (item H-9: the document
   stamp script, `make docs/check`, the changelog entry template, the stale-item
   tests, and a draft of the `/handoff` skill). Its work is complete and
   verified, except that the skill draft is not installed or run (see section 6).
-- Results last verified 2026-11-18T02:05:05Z:
+- Results last verified 2026-11-18T02:45:38Z:
   - `cargo fmt --all -- --check`: passes.
   - `cargo clippy --workspace --all-targets --all-features -- -D warnings`:
     passes.
@@ -75,12 +75,6 @@ Owner of every item: Byron Scott Jones, with an AI agent assisting.
 
 ## 5. Decisions needed
 
-- Handoff skill location: the draft is `docs/handoff-skill.md`, and the agent
-  sandbox cannot write `.claude/skills`. Install it as a project skill
-  (`.claude/skills/handoff/SKILL.md`, versioned with this repository) or as a
-  user-level skill that serves every project under `~/.agents`. Recommendation:
-  user level, with this project's template and scripts in the repository.
-
 - Log levels: the owner asked for `none`, `minimal`, and `verbose`; the code has
   a fourth, `normal`, for the previous default so that output does not change.
   Ask the owner to confirm four levels, or to say how today's output (trees,
@@ -109,7 +103,8 @@ Owner of every item: Byron Scott Jones, with an AI agent assisting.
   `docs/developer-guide.md`. No automated device test exists.
 - The native backend reports no transfer progress.
 - The `handoff` skill (`docs/handoff-skill.md`) has been written but not
-  installed or run, so its steps are untested end to end. The stamp script, the
+  run, so its steps are untested end to end. The owner installs it at user
+  level by running `scripts/install-handoff-skill.sh` outside the sandbox. The stamp script, the
   template, and the document tests it relies on are tested. Run it once on the
   next branch and fix the draft where it falls short.
 - `tests/docs.rs` rejects commit ids, pull request numbers, and a few fixed
@@ -157,6 +152,8 @@ Owner of every item: Byron Scott Jones, with an AI agent assisting.
 - The sandbox also blocks opening a pseudo terminal, so terminal behavior (color,
   and later the TUI) needs a command run with the sandbox disabled, in a
   temporary directory.
+- The agent sandbox cannot write `~/.agents`; anything that belongs there (the
+  `handoff` skill) is installed by the owner with a script, outside the sandbox.
 - `ghx` is the GitHub command. Quote heredocs that hold pull request bodies
   with `'EOF'` and do not add backslashes before backticks.
 - Inside the agent sandbox, Rust builds print `xcrun` cache errors. They are

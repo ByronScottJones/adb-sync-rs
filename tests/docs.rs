@@ -247,3 +247,35 @@ fn the_changelog_entry_template_has_every_field_in_order() {
         from += found + field.len();
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn the_skill_installer_copies_the_skill_and_its_helpers() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let destination = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new("bash")
+        .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scripts/install-handoff-skill.sh"))
+        .env("AGENTS_SKILLS_DIR", destination.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+
+    let skill = destination.path().join("handoff");
+    let text = fs::read_to_string(skill.join("SKILL.md")).unwrap();
+    assert!(text.starts_with("---\nname: handoff\n"), "{text}");
+    assert!(
+        !text.contains("This is a draft"),
+        "the draft preamble was installed"
+    );
+    let stamp = skill.join("scripts/docs-stamp.sh");
+    assert_ne!(
+        fs::metadata(&stamp).unwrap().permissions().mode() & 0o111,
+        0
+    );
+    assert!(
+        skill
+            .join("templates/changelog-entry-template.md")
+            .is_file()
+    );
+}

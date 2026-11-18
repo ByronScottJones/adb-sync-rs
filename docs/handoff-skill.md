@@ -5,11 +5,13 @@ description: Finish a branch's documentation. Reads git state, runs the verifica
 
 # Handoff
 
-This is a draft of a Claude Code skill for this project. The agent sandbox denies
-writes to `.claude/skills`, so the owner installs it: copy this file to
-`.claude/skills/handoff/SKILL.md` (project skill) or
-`~/.claude/skills/handoff/SKILL.md` (user skill), and keep the helper scripts
-and the template in the repository. See the open decision in `HANDOFF.md`.
+Use this skill in a project that keeps `HANDOFF.md`, `CHANGELOG.md`, and
+`ENGINEERING.md` in its root and has `scripts/docs-stamp.sh`,
+`docs/changelog-entry-template.md`, and the `make docs/check` target. If any of
+these are missing, the project has not adopted the tooling: say so, and offer
+to copy the bundled `scripts/docs-stamp.sh` and
+`templates/changelog-entry-template.md` from this skill's folder instead of
+improvising.
 
 The skill replaces the large hand-written edit across `ENGINEERING.md`,
 `HANDOFF.md`, `CHANGELOG.md`, and usually `README.md` and a guide. The agent

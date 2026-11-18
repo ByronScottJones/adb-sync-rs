@@ -32,8 +32,10 @@ and merger). Git aliases: "Byron Scott Jones @ Elsevier" and the
     lists, when the handoff repeats an item ID, and when the template loses a
     field. The last check found three stale item references in
     `ENGINEERING.md` (H-3 and H-4, already done), which are now reworded.
-  - Drafted the `handoff` skill in `docs/handoff-skill.md`. The sandbox cannot
-    write `.claude/skills`, so the owner installs it.
+  - Drafted the `handoff` skill in `docs/handoff-skill.md`, and added
+    `scripts/install-handoff-skill.sh`, which installs it at user level
+    (`~/.agents/skills/handoff/`) with the stamp script and the template. The
+    sandbox cannot write `~/.agents`, so the owner runs the installer.
 - Spec and docs: `ENGINEERING.md` sections 6, 10, and 11 (file table, Makefile
   targets, pinned tools, verification plan); `docs/developer-guide.md`;
   `HANDOFF.md` H-9 removed, with the skill location left as a decision.
@@ -41,10 +43,12 @@ and merger). Git aliases: "Byron Scott Jones @ Elsevier" and the
   was missing, and the spec held stale item references). Each of the item
   tests, and the template test, was then mutated (an `H-9 removed.` line, a
   stale `H-4` in the spec, a missing template field) and failed as intended,
-  and the files were restored. `cargo fmt --all -- --check`, clippy with
+  and the files were restored. The installer is tested against a temporary
+  skills directory. `cargo fmt --all -- --check`, clippy with
   `-D warnings`, the full test suite, `cargo deny check`, and `make docs/check`
   pass.
-- Not exercised: the skill itself (never installed or run); `make docs/check`
+- Not exercised: the skill itself (never run) and the installer against the real
+  `~/.agents/skills` (the sandbox cannot write there); `make docs/check`
   inside GitHub Actions (CI has not run, and `npx` needs network access there);
   `scripts/docs-stamp.sh` on a GNU/Linux host (it avoids `sed -i` and uses only
   `awk`, `grep`, and `date -u`, but was run on macOS only); Windows.
