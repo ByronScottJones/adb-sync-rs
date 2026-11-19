@@ -6,12 +6,12 @@ the specification is [`ENGINEERING.md`](ENGINEERING.md).
 
 ## 1. Status
 
-- Last updated: 2026-11-18T02:45:38Z
+- Last updated: 2026-11-19T13:55:12Z
 - In flight: the branch `feat/handoff-tooling` (item H-9: the document
   stamp script, `make docs/check`, the changelog entry template, the stale-item
   tests, and a draft of the `/handoff` skill). Its work is complete and
-  verified, except that the skill draft is not installed or run (see section 6).
-- Results last verified 2026-11-18T02:45:38Z:
+  verified. The skill was run once on it; see section 6 for what remains.
+- Results last verified 2026-11-19T13:55:12Z:
   - `cargo fmt --all -- --check`: passes.
   - `cargo clippy --workspace --all-targets --all-features -- -D warnings`:
     passes.
@@ -102,11 +102,12 @@ Owner of every item: Byron Scott Jones, with an AI agent assisting.
 - Real-device behavior is verified only by the manual procedure in
   `docs/developer-guide.md`. No automated device test exists.
 - The native backend reports no transfer progress.
-- The `handoff` skill (`docs/handoff-skill.md`) has been written but not
-  run, so its steps are untested end to end. The owner installs it at user
-  level by running `scripts/install-handoff-skill.sh` outside the sandbox. The stamp script, the
-  template, and the document tests it relies on are tested. Run it once on the
-  next branch and fix the draft where it falls short.
+- The `handoff` skill (`docs/handoff-skill.md`) was run once, on the branch
+  that added it, and corrected from what that run found. The corrected draft
+  has not been run again, and the installed copy under `~/.agents/skills` is
+  current only after the owner runs `scripts/install-handoff-skill.sh` outside
+  the sandbox again; the installer is tested only against a temporary
+  directory. Run the skill on the next branch and fix it where it falls short.
 - `tests/docs.rs` rejects commit ids, pull request numbers, and a few fixed
   phrases, but not every wording of review or merge state; keep such state out
   by hand.
