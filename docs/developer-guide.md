@@ -21,7 +21,9 @@ sync behavior unit-testable without a phone.
 - `src/main.rs`: parse CLI, initialize logging, run sync.
 - `src/cli.rs`: `clap` definitions, config-file merge, and conversion into
   `Config`.
-- `src/config_file.rs`: TOML config-file structures and discovery.
+- `src/config_file.rs`: TOML config-file structures, locations, layering, and
+  merge rules; `src/config_env.rs`: `ADBSYNC_*` variables;
+  `src/config_init.rs`: the default-file generator.
 - `src/sync.rs`: path normalization, exclude handling, tree diffing, and plan
   execution.
 - `src/tree.rs`: typed file/directory tree representation and tree logging.
@@ -83,17 +85,21 @@ callbacks through the APIs used here.
 
 ## Config Merge
 
-ADB settings can come from CLI flags or a TOML config file. CLI scalar values
-override file scalar values. ADB flags/options are additive: config values are
-applied first, then CLI values. The default backend is `external` to preserve
-existing behavior.
+Settings are layered from six sources (`ENGINEERING.md` 3.3): defaults, the global
+file, the environment-specific file, the local file, `ADBSYNC_*` variables, and
+the command line, each overriding the one before. `src/config_file.rs` works out
+the directories (`Locations`, per `Platform`) and layers the files
+(`load_layered`); `src/config_env.rs` reads the variables;
+`FileConfig::merged_with` is the one place that decides how two layers combine:
+a higher scalar wins, and `external-flags` and `external-options` are added,
+lower first. `Cli::into_config` then applies the command line over the result.
+The default backend is `external` to preserve existing behavior.
 
-Config discovery order:
-
-- Explicit `--config PATH`.
-- `adbsync.toml`.
-- `.adbsync.toml`.
-- `$HOME/.config/adb-sync-rs/config.toml`.
+Old file names (`adbsync.toml`, `.adbsync.toml`, and the old user `config.toml`)
+are read below every new file and log a deprecation warning. To add a key, add
+it to `AdbFileConfig`, to its variable in `config_env.rs` (and `ADB_VARIABLES`),
+to `src/default_config.toml`, and to `ENGINEERING.md` 3.3 and 3.4; the tests in
+`src/config_init.rs` and `tests/spec.rs` fail until all of them agree.
 
 ## Excludes
 

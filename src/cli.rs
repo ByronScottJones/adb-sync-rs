@@ -1,5 +1,8 @@
-use crate::adb::{AdbBackendKind, AdbRuntimeConfig, AdbTransportKind, find_adb_executable};
-use crate::config_file::load_config;
+use crate::adb::{
+    AdbBackendKind, AdbRuntimeConfig, AdbTransportKind, find_adb_executable, is_known_encoding,
+};
+use crate::config_file::{Locations, load_config};
+use crate::config_init::default_destination;
 use crate::error::{Error, Result};
 use crate::logging::{LOG_LEVEL_VARIABLE, LogLevel, LogSettings, color_enabled, resolve_level};
 use clap::{Args, Parser, Subcommand};
@@ -132,6 +135,11 @@ impl LoggingArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum DirectionArgs {
+    #[command(about = "Work with the configuration file")]
+    Config {
+        #[command(subcommand)]
+        action: ConfigAction,
+    },
     #[command(about = "Push from computer to phone")]
     Push {
         #[arg(value_name = "LOCAL")]
@@ -146,6 +154,47 @@ pub enum DirectionArgs {
         #[arg(value_name = "LOCAL")]
         local: String,
     },
+}
+
+/// What `adbsync config` can do.
+#[derive(Debug, Subcommand)]
+pub enum ConfigAction {
+    #[command(about = "Write a default configuration file with every setting commented out")]
+    Init {
+        #[arg(
+            long = "stdout",
+            conflicts_with_all = ["path", "force"],
+            help = "Print the file instead of writing it"
+        )]
+        stdout: bool,
+        #[arg(
+            long = "path",
+            value_name = "FILE",
+            help = "Write here instead of the user configuration directory"
+        )]
+        path: Option<PathBuf>,
+        #[arg(long = "force", help = "Replace the file if it exists")]
+        force: bool,
+    },
+}
+
+/// What a command line asks the program to do.
+#[derive(Debug)]
+pub enum Action {
+    /// Sync, with everything resolved. Boxed because it is much larger.
+    Sync(Box<Config>),
+    /// Write (or print) the default configuration file.
+    InitConfig {
+        destination: InitDestination,
+        force: bool,
+    },
+}
+
+/// Where `config init` puts the default file.
+#[derive(Debug, Eq, PartialEq)]
+pub enum InitDestination {
+    Stdout,
+    Path(PathBuf),
 }
 
 #[derive(Clone, Debug)]
@@ -165,6 +214,8 @@ pub struct Config {
     pub adb: AdbRuntimeConfig,
     pub direction: Direction,
     pub log: LogSettings,
+    /// Notices from reading the config, logged once logging has started.
+    pub warnings: Vec<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -174,17 +225,39 @@ pub enum Direction {
 }
 
 impl Cli {
-    /// Merges the command line with the config file into a [`Config`].
+    /// Works out what to do: a `config` command, or a sync with the command
+    /// line merged over the configuration.
     ///
     /// # Errors
     ///
-    /// Returns an error when the config file or an exclude file cannot be
-    /// read, when USB ids are not given as a pair, or when `adb` cannot be
-    /// found for the external backend.
-    pub fn into_config(mut self) -> Result<Config> {
-        let file_config = load_config(self.config.as_deref())?;
-        let adb_file = file_config.adb;
-        let log = resolve_log_settings(&self.logging, file_config.logging.level)?;
+    /// Returns an error when the config cannot be read or is invalid, when an
+    /// exclude file cannot be read, when USB ids are not given as a pair, or
+    /// when `adb` cannot be found for the external backend.
+    pub fn into_action(self) -> Result<Action> {
+        if let DirectionArgs::Config { action } = self.direction {
+            let ConfigAction::Init {
+                stdout,
+                path,
+                force,
+            } = action;
+            let destination = if stdout {
+                InitDestination::Stdout
+            } else if let Some(path) = path {
+                InitDestination::Path(path)
+            } else {
+                InitDestination::Path(default_destination(&Locations::current())?)
+            };
+            return Ok(Action::InitConfig { destination, force });
+        }
+        self.into_config()
+            .map(|config| Action::Sync(Box::new(config)))
+    }
+
+    fn into_config(mut self) -> Result<Config> {
+        let loaded = load_config(self.config.as_deref())?;
+        let adb_file = loaded.config.adb;
+        let log = resolve_log_settings(&self.logging, loaded.config.logging.level)?;
+        let warnings = loaded.warnings;
 
         for path in &self.exclude_from {
             let contents = std::fs::read_to_string(path)?;
@@ -225,6 +298,18 @@ impl Cli {
                 None
             };
 
+        let external_encoding = self
+            .adb_encoding
+            .or(adb_file.encoding)
+            .unwrap_or_else(|| "UTF-8".to_owned());
+        if !is_known_encoding(&external_encoding) {
+            // Whichever source gave it, the value is not echoed.
+            return Err(Error::AdbConfig(
+                "the adb output encoding is not a known encoding label; use a label such as UTF-8"
+                    .to_owned(),
+            ));
+        }
+
         let adb = AdbRuntimeConfig {
             backend: adb_backend,
             transport: adb_transport,
@@ -234,15 +319,13 @@ impl Cli {
             usb_product_id,
             fallback_external,
             external_arguments,
-            external_encoding: self
-                .adb_encoding
-                .or(adb_file.encoding)
-                .unwrap_or_else(|| "UTF-8".to_owned()),
+            external_encoding,
         };
 
         let direction = match self.direction {
             DirectionArgs::Push { local, android } => Direction::Push { local, android },
             DirectionArgs::Pull { android, local } => Direction::Pull { android, local },
+            DirectionArgs::Config { .. } => unreachable!("handled by into_action"),
         };
 
         Ok(Config {
@@ -257,6 +340,7 @@ impl Cli {
             adb,
             direction,
             log,
+            warnings,
         })
     }
 }
@@ -305,7 +389,7 @@ fn build_external_adb_arguments(
     Ok(adb_arguments)
 }
 
-fn parse_u16_maybe_hex(value: &str) -> std::result::Result<u16, String> {
+pub(crate) fn parse_u16_maybe_hex(value: &str) -> std::result::Result<u16, String> {
     let value = value.trim();
     let parsed = if let Some(hex) = value
         .strip_prefix("0x")

@@ -131,6 +131,16 @@ impl ShellAdbBackend {
     }
 }
 
+/// Whether `label` names an encoding that `adb` output can be decoded with:
+/// `UTF-8` (any case, with or without the dash) or a label that
+/// `encoding_rs` knows.
+#[must_use]
+pub fn is_known_encoding(label: &str) -> bool {
+    label.eq_ignore_ascii_case("utf-8")
+        || label.eq_ignore_ascii_case("utf8")
+        || Encoding::for_label(label.as_bytes()).is_some()
+}
+
 impl AdbBackend for ShellAdbBackend {
     fn test_connection(&self) -> Result<()> {
         let lines = self.shell_lines(&[":".to_owned()])?;

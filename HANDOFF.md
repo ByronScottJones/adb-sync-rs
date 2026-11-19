@@ -6,12 +6,12 @@ the specification is [`ENGINEERING.md`](ENGINEERING.md).
 
 ## 1. Status
 
-- Last updated: 2026-11-19T13:55:12Z
-- In flight: the branch `feat/handoff-tooling` (item H-9: the document
-  stamp script, `make docs/check`, the changelog entry template, the stale-item
-  tests, and a draft of the `/handoff` skill). Its work is complete and
-  verified. The skill was run once on it; see section 6 for what remains.
-- Results last verified 2026-11-19T13:55:12Z:
+- Last updated: 2026-11-19T15:57:34Z
+- In flight: the branch `feat/config-layout` (the configuration half of the
+  former item H-5: six-level precedence, `adbsync_config*.toml` names, platform
+  paths, `ADBSYNC_*` variables, deprecated old names, and `adbsync config
+  init`). Its work is complete and verified. The self-reporting half is now H-10.
+- Results last verified 2026-11-19T15:57:34Z:
   - `cargo fmt --all -- --check`: passes.
   - `cargo clippy --workspace --all-targets --all-features -- -D warnings`:
     passes.
@@ -29,7 +29,7 @@ the specification is [`ENGINEERING.md`](ENGINEERING.md).
 
 1. Check whether the pull request for the branch in section 1 has merged. If it
    has not, ask the owner before starting new work on top of it.
-2. Start H-5 from an up-to-date `main`. Create the branch with
+2. Start H-10 from an up-to-date `main`. Create the branch with
    `git switch -c <name> origin/main`, then check `git branch --show-current`.
    In the sandbox the switch can half-fail (it cannot write `.git/config`): the
    branch is created but `HEAD` stays on the old branch, and a later commit
@@ -47,6 +47,7 @@ Run first, on whichever branch you are on:
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-targets --all-features
+cargo test --workspace --doc --all-features
 cargo deny check
 make docs/check
 ```
@@ -55,7 +56,7 @@ At the end of a branch, update the documents with the `handoff` skill steps in
 `docs/handoff-skill.md`, and finish with `make docs/stamp ARGS=--apply` and
 `make docs/check`.
 
-Order of the remaining work: H-5, then H-7. Each is its own branch and pull
+Order of the remaining work: H-10, then H-7. Each is its own branch and pull
 request. The owner merges each before the next dependent one starts. When
 branches are stacked, merge them in order from the base up (the owner has asked
 for this to be stated plainly).
@@ -70,8 +71,8 @@ Owner of every item: Byron Scott Jones, with an AI agent assisting.
 
 | ID | Item | Reason | Acceptance criteria | Blocked by |
 | --- | --- | --- | --- | --- |
-| H-5 | Config layout and self-reporting | DEC-3 and the global rule that every executable has `--libs-version` and `--sbom` | Six-level precedence; `adbsync_config*.toml`; platform paths; `ADBSYNC_*` variables; default-file generator; old names read as deprecated fallbacks with a warning; schema validation that never echoes values; `--libs-version` and `--sbom` output match `make libs-version` and `make sbom` (the binary needs the SBOM embedded at build time; decide how, for example `include_str!` of a file `build.rs` writes); `ENGINEERING.md` section 3 updated | none |
-| H-7 | Terminal UI (`ratatui` with `crossterm`) | DEC-5 | Full-window TUI that picks local and Android files and folders, shows the planned `Diff` before running, and monitors transfers (per-file state, bytes, errors, cancel); built on the existing planner and `AdbBackend`; follows `agents/tui.md` (help options, manpage, HTML help, resize handling, keyboard map, `NO_COLOR`, terminal restore on exit and signals, non-interactive fallback); theme colors from config; tests drive it with a fake backend; spec section added | H-5; needs an `AdbBackend` transfer-progress hook, since the native backend reports none |
+| H-10 | Self-reporting binary (`--libs-version` and `--sbom`) | The global rule that every executable has `--libs-version` and `--sbom` | `--libs-version` and `--sbom` output match `make libs-version` and `make sbom`; at build time `build.rs` uses `cargo-cyclonedx` if it is present, and if not it prints a message that it is not present and that the system falls back to a self-generated subset, then generates a minimal CycloneDX SBOM itself, which says it is the minimal one in a property of the document; the binary embeds whichever it got with `include_str!`; `make libs-version` output is embedded the same way; `ENGINEERING.md` updated | none |
+| H-7 | Terminal UI (`ratatui` with `crossterm`) | DEC-5 | Full-window TUI that picks local and Android files and folders, shows the planned `Diff` before running, and monitors transfers (per-file state, bytes, errors, cancel); built on the existing planner and `AdbBackend`; follows `agents/tui.md` (help options, manpage, HTML help, resize handling, keyboard map, `NO_COLOR`, terminal restore on exit and signals, non-interactive fallback); theme colors from config; tests drive it with a fake backend; spec section added | needs an `AdbBackend` transfer-progress hook, since the native backend reports none |
 
 ## 5. Decisions needed
 
@@ -81,10 +82,6 @@ Owner of every item: Byron Scott Jones, with an AI agent assisting.
   `SYNCING`, each action) should map onto three.
 - Logs moved from stdout to stderr (H-6 acceptance criteria). Confirm the owner
   accepts that scripts reading stdout must change.
-- H-5, embedding the SBOM in the binary: recommendation is to have `build.rs`
-  or a `make` step write the CycloneDX file and embed it with `include_str!`,
-  so `--sbom` needs no tool at run time. `make libs-version` output can be
-  embedded the same way. Confirm before starting.
 - TUI transfer progress on the native backend: add a chunked-copy wrapper in
   the adapter, or accept per-file progress only. Recommendation: per-file
   progress first, byte progress for the external backend.
@@ -102,12 +99,17 @@ Owner of every item: Byron Scott Jones, with an AI agent assisting.
 - Real-device behavior is verified only by the manual procedure in
   `docs/developer-guide.md`. No automated device test exists.
 - The native backend reports no transfer progress.
-- The `handoff` skill (`docs/handoff-skill.md`) was run once, on the branch
-  that added it, and corrected from what that run found. The corrected draft
-  has not been run again, and the installed copy under `~/.agents/skills` is
+- The `handoff` skill (`docs/handoff-skill.md`) was run twice, on the branch
+  that added it and on the configuration branch, and corrected after each run;
+  the second round of corrections (a wrong statement about the lint summary,
+  the order of the stamps, item splits, and the leftover traces of a finished
+  item) has not been run again. The installed copy under `~/.agents/skills` is
   current only after the owner runs `scripts/install-handoff-skill.sh` outside
   the sandbox again; the installer is tested only against a temporary
-  directory. Run the skill on the next branch and fix it where it falls short.
+  directory. The owner will carry further skill work to a separate session
+  under `~/.agents`, so it serves every project; `docs/handoff-skill-issues.md`
+  is the brief for it (the findings, what is fixed, what needs a tool, and the
+  proposals).
 - `tests/docs.rs` rejects commit ids, pull request numbers, and a few fixed
   phrases, but not every wording of review or merge state; keep such state out
   by hand.
@@ -132,8 +134,11 @@ Owner of every item: Byron Scott Jones, with an AI agent assisting.
 - The CI workflow calls `make ci/*`; it has still not run on GitHub.
 - Color on a terminal is verified by hand (the sandbox cannot open a pseudo
   terminal), not by an automated test; the rules are unit tested.
-- The config file has no environment-specific layer yet, so `ADBSYNC_LOG` is
-  the only `ADBSYNC_*` variable until H-5.
+- The layered configuration was verified through the real binary against the
+  fake `adb` and by unit tests. The real platform paths for macOS
+  `/Library/Application Support` and Windows `%PROGRAMDATA%` are unit tested as
+  path computation only; Windows and the system-wide directory were not
+  exercised on a real host.
 
 ## 7. Environment and access notes
 

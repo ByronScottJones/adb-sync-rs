@@ -44,20 +44,24 @@ supplies only the facts; the scripts and the template supply the rest.
    `git log --oneline origin/main..HEAD`. The base recorded in `- Branch:` is
    `main`, compared against `origin/main`, not a stale local `main`. Read
    `HANDOFF.md`, the newest entry of `CHANGELOG.md`, and the real diff: run
-   `git diff --stat origin/main`, then read the diff of every new script, test,
-   and document, because the stat does not show what they do. Stop and ask when
+   `git diff --stat origin/main`, then read the diff of every new script and
+   document, and for tests read the names of the tests added (a large test diff
+   need not be read line by line, and the test count is not reliable from the
+   diff, so use the figure the owner or the test run gives). The stat alone
+   does not show what new code does. Stop and ask when
    the branch is `main`, when it has no commits ahead of `origin/main` (nothing
    to hand off, or it has already merged), or when the tree holds changes
    unrelated to the work.
-2. **Verify.** Run the commands in the "Run first" block of `HANDOFF.md`
-   section 2 (for this project: `cargo fmt --all -- --check`,
-   `cargo clippy --workspace --all-targets --all-features -- -D warnings`,
-   `cargo test --workspace --all-targets --all-features`,
-   `cargo test --workspace --doc --all-features`, and `cargo deny check`), and
-   record the result of each. Notes:
-   - Read the exit status of each command and its `test result` lines; do not
-     trust a pipe's status. In the agent sandbox, Rust builds print `xcrun`
-     cache errors that are replayed build-script warnings, not failures.
+2. **Verify.** Run every command in the "Run first" block of `HANDOFF.md`
+   section 2; that block is the list, and it wins if this file disagrees (for
+   this project it holds fmt, clippy, the tests, the doc tests, `cargo deny
+   check`, and `make docs/check`). Record the result of each. Notes:
+   - Read the exit status of each command and its `test result` lines. A pipe
+     hides the status (and the shell may be zsh, where the array is
+     `pipestatus`, not `PIPESTATUS`), so redirect the output to a file under
+     `$TMPDIR`, read `$?`, then search the file. In the agent sandbox, Rust
+     builds print `xcrun` cache errors that are replayed build-script warnings,
+     not failures.
    - `cargo test` can take longer than a default 120 second tool timeout; raise
      the timeout rather than treating a timeout as a failure or a pass.
    - `cargo deny check` exits 0 with the accepted advisories (`ENGINEERING.md`
@@ -66,15 +70,27 @@ supplies only the facts; the scripts and the template supply the rest.
      with the owner's agreement.
 3. **Update `ENGINEERING.md`** where behavior, requirements, interfaces, the
    file table, or the verification plan changed. Where an item named in the spec
-   is finished, state the behavior as met and drop the item ID. Find stale IDs
-   with `grep -on 'H-[0-9]*' ENGINEERING.md` and compare them with the table in
-   `HANDOFF.md`; `tests/docs.rs` fails on the same mismatch.
+   is finished, state the behavior as met and drop the item ID. `make docs/check` finds
+   stale item IDs (`tests/docs.rs` compares the spec with the table in
+   `HANDOFF.md`); `grep -on 'H-[0-9]*' ENGINEERING.md` shows where they are.
 4. **Update `HANDOFF.md`.**
    - Remove finished items from the outstanding table, along with their scope
-     subsection and any decision that is now settled.
+     subsection and any decision that is now settled. A finished item also
+     leaves traces to remove, which are found by searching for its ID: the
+     section 2 "Resume here" steps, the "Order of the remaining work" line, the
+     "Blocked by" cell of other items, section 5 decisions, and section 6 known
+     issues.
+   - When an item is split or renamed, give each new part the next unused ID
+     (never reuse an ID, even a finished one), say so in the changelog entry
+     ("H-5 removed; H-10 added"), and retarget every "Blocked by" cell and the
+     order line to the new IDs.
    - Add new items, risks, and unverified areas found during the work.
    - Set "In flight" to the branch and what is complete, without review or merge
-     state.
+     state, for example "the branch `feat/x` (what it does). Its work is
+     complete and verified." Do not add words such as "awaiting" or "open".
+   - The section 6 bullet about this skill is yours to update after a run: say
+     when it was last run, what was corrected, and what is still untested, with
+     no review or merge state.
    - Update the bullets under "Results last verified" with the results from
      step 2, keeping the standing bullets (the Python and Windows note, the
      `cargo deny` advisories, the `make docs/check` line, the CI note). Do this
@@ -84,23 +100,30 @@ supplies only the facts; the scripts and the template supply the rest.
    first `---`, and fill every field. When the branch already has an entry (an
    earlier pass, or hand-written updates), compare it with the real diff from
    step 1 and fix only what is stale or missing, including the `Entry written`
-   stamp: take it again from `scripts/docs-stamp.sh` whenever the entry changes.
+   stamp. Run `scripts/docs-stamp.sh` without `--apply` just before you write or
+   change the entry (it prints the time and changes nothing) and use its output;
+   `--apply` in step 7 does not touch the changelog.
    Name the `HANDOFF.md` items removed as `H-N removed`. Under "Not exercised"
    state plainly what could not be checked, and consider the usual candidates:
    the feature against real hardware, CI on GitHub, a second operating system,
-   Windows, and any installer or script run only against a temporary directory.
+   Windows, platform-specific code paths that were not compiled or run on this
+   host (other operating systems' directories, for example), and any installer
+   or script run only against a temporary directory.
 6. **Update the user-facing text** (`README.md`, `docs/end-user-guide.md`,
    `docs/developer-guide.md`) only for behavior the user or developer sees.
 7. **Stamp and check.** After steps 2 and 4, run `make docs/stamp ARGS=--apply`
    to write the three timestamps, then `make docs/check` (Markdown lint,
    `tests/docs.rs`, `tests/spec.rs`). Confirm the linter's `Linting: N files`
-   line shows N above 0; "0 issues in 0 files" means nothing was checked, and
-   the lint configuration (`.markdownlint-cli2.jsonc` `globs`) is wrong. Fix
-   what the check reports.
+   line shows N above 0. The `Summary: 0 issues in 0 files` line is the normal
+   clean result (it counts files with issues), not a sign that nothing ran;
+   `make docs/check` itself fails when N is 0, and the cause is then the
+   `globs` in `.markdownlint-cli2.jsonc`. Fix what the check reports.
 8. **Print the summary.** One line the owner can read: the branch, what changed,
    the verification result, and anything not exercised. Then list the decisions
    the owner has to make, and any place where the steps above were unclear,
-   wrong, or skipped, so the skill can be corrected.
+   wrong, or skipped, so the skill can be corrected. This is chat output, not
+   a file; a caller that asks for a different report format gets that format,
+   with these items included.
 
 ## What the tests catch
 

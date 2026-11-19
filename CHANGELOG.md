@@ -11,6 +11,78 @@ and merger). Git aliases: "Byron Scott Jones @ Elsevier" and the
 
 ---
 
+## feat/config-layout: layered configuration and `adbsync config init`
+
+- Branch: `feat/config-layout`, base `main`
+- Entry written: 2026-11-19T15:57:11Z
+- Worked on by: Byron Scott Jones (owner, reviewer); Claude Sonnet 5.5, via
+  Claude Code (author)
+- What it did:
+  - Layered the configuration from six sources, lowest first: built-in
+    defaults, the global file `adbsync_config.toml` (system-wide, then user),
+    the environment-specific file `adbsync_config_<name>.toml` (read only when
+    `ADBSYNC_ENV=<name>` is set), the local file `adbsync_config_local.toml` in
+    the working directory, `ADBSYNC_*` variables, and the command line. Scalars
+    take the highest source; `external-flags` and `external-options` add up
+    across sources.
+  - Added platform directories (Linux, macOS, Windows; `XDG_CONFIG_HOME`
+    overrides the user directory) and the `ADBSYNC_ADB_*` variables
+    (`src/config_env.rs`). `--config PATH` replaces the file layers only.
+  - Kept the old names (`adbsync.toml`, `.adbsync.toml`, and the old user
+    `config.toml`) as deprecated fallbacks below every new file, with a warning
+    (DEC-3).
+  - Added `adbsync config init [--stdout | --path FILE] [--force]`
+    (`src/config_init.rs`, `src/default_config.toml`); it keeps an existing file
+    unless `--force` is given. Configuration errors name the file, line, and
+    column, or the variable, and never echo a value. `.gitignore` lists the
+    local file.
+  - Ran the corrected `handoff` skill on this branch and corrected it again:
+    the lint summary line was misdescribed, and it now covers the order of the
+    stamps, splitting an item, the leftover traces of a finished item, and the
+    shell's pipe status.
+  - Review follow-up: an unknown encoding label (from the variable, the file,
+    or `--adb-encoding`) is rejected at startup without echoing it; a config
+    file that cannot be reached is an error instead of being skipped; the old
+    user file is found on Windows through `XDG_CONFIG_HOME` and `%USERPROFILE%`
+    again, even with no new user directory; the test fixture clears every
+    `ADBSYNC_ADB_*` variable and the tests that bypassed it now use it; and the
+    migration guide says to move the renamed user file on macOS and Windows.
+    Each code fix has a regression test that failed before it.
+  - Split old H-5: this branch finished the configuration half; the
+    self-reporting half is the new item H-10, with the owner's decision on
+    embedding recorded in it.
+- Spec and docs: `ENGINEERING.md` sections 3.1, 3.3, 3.4, REQ-CFG-2, REQ-CFG-3,
+  the file table, the error table, the verification plan, and DEC-3;
+  `README.md`, `docs/end-user-guide.md`, `docs/developer-guide.md`,
+  `docs/ai-agent-guide.md`; `HANDOFF.md` H-5 removed and H-10 added (H-7 no
+  longer blocked by H-5; the SBOM-embedding decision and the stale known issues
+  removed).
+- Verification: the tests were written first and failed first: new unit tests
+  in `src/config_file.rs`, `src/config_env.rs`, and `src/config_init.rs`, 14 new
+  integration tests in `tests/cli.rs` that run every layer through the real
+  binary against the fake `adb`, and new tests in `tests/spec.rs`. Three
+  precedence mutations (scalar order reversed in the merge, local file applied
+  before the environment file, environment variables applied under the files)
+  each made a test fail and were reverted. `cargo fmt --all -- --check`,
+  `cargo clippy --workspace --all-targets --all-features -- -D warnings`,
+  `cargo test --workspace --all-targets --all-features`,
+  `cargo test --workspace --doc --all-features` (no doc tests yet), and
+  `cargo deny check` (two accepted advisories) pass, and so does
+  `make docs/check`.
+- Not exercised: Windows and the system-wide directories on a real host (the
+  macOS `/Library/Application Support` and Windows `%PROGRAMDATA%` paths are
+  tested as path computation only); CI on GitHub; a real device with a
+  layered configuration; terminal color; the `handoff` skill after this round
+  of corrections (not run again), and its installed copy until the owner runs
+  the installer again.
+- Notes: the `handoff` skill ran on this branch as its second real run; its
+  findings are applied in `docs/handoff-skill.md`. The findings of both runs,
+  what is fixed, and what needs a tool are written down in
+  `docs/handoff-skill-issues.md`, a brief for a separate session under
+  `~/.agents` that will make the skill generic.
+
+---
+
 ## feat/handoff-tooling: document stamp script, docs check, and handoff skill draft
 
 - Branch: `feat/handoff-tooling`, base `main`

@@ -99,7 +99,8 @@ Implemented and tested:
   backends.
 - Native `adb_client` backend for USB autodetect and Wi-Fi `host:port`
   connections.
-- TOML config file support for ADB backend and transport settings.
+- Layered TOML configuration (global, environment, and local files, `ADBSYNC_*`
+  variables, command line) with a default-file generator, `adbsync config init`.
 - Typed sync tree and pure sync planner.
 - Android `ls` parser tests.
 - Live Android smoke test over wireless ADB covering push, pull, excludes, and

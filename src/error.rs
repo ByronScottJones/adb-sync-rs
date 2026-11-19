@@ -25,6 +25,11 @@ pub enum Error {
         path: PathBuf,
         source: std::io::Error,
     },
+    #[error("failed to write config {path:?}: {source}")]
+    ConfigWrite {
+        path: PathBuf,
+        source: std::io::Error,
+    },
     /// The message gives the place but never the text, because the parser's
     /// own message and source excerpt can quote a rejected value.
     #[error("failed to parse config {path:?}{location}: a key is unknown or a value is invalid")]
