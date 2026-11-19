@@ -14,7 +14,7 @@ and merger). Git aliases: "Byron Scott Jones @ Elsevier" and the
 ## feat/tui: progress events for the sync (the hook of the former H-7)
 
 - Branch: `feat/tui`, base `main`
-- Entry written: 2026-11-19T22:51:30Z
+- Entry written: 2026-11-19T23:21:00Z
 - Worked on by: Byron Scott Jones (owner, reviewer); Claude Sonnet 5.5, via
   Claude Code (author)
 - What it did:
@@ -41,6 +41,12 @@ and merger). Git aliases: "Byron Scott Jones @ Elsevier" and the
   tests are `cfg(unix)`); any UI, since none exists yet.
 - Notes: the tests set `FAKE_ADB_ROOT` in the process environment under a lock,
   because the library reads the environment, not a per-test setting.
+- Review follow-up: Copilot found that the `tests/progress.rs` tests pinned only
+  `--adb-bin`, so inherited configuration (`native` or `auto`) could have sent
+  `--del` to a real device's `/sdcard/dst`. The tests now pass `--config` with
+  an empty file and `--adb-backend external`, and run in a clean environment;
+  a new test sets a hostile native, Wi-Fi, no-fallback environment and fails
+  without the pin.
 
 ---
 

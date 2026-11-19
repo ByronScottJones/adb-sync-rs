@@ -36,6 +36,7 @@ impl Recorder {
 struct Fixture {
     device: TempDir,
     local: TempDir,
+    scratch: TempDir,
 }
 
 impl Fixture {
@@ -43,38 +44,80 @@ impl Fixture {
         Self {
             device: TempDir::new().unwrap(),
             local: TempDir::new().unwrap(),
+            scratch: TempDir::new().unwrap(),
         }
     }
 
     /// Runs `adbsync <flags> push <local>/ /sdcard/dst` and returns the events
-    /// and the result.
+    /// and whether it succeeded.
     fn push(&self, flags: &[&str]) -> (Vec<SyncEvent>, bool) {
+        self.push_in(flags, &[])
+    }
+
+    /// As [`Self::push`], with `extra_env` set in the environment first, to
+    /// show that inherited settings cannot redirect the sync to a real device.
+    fn push_in(&self, flags: &[&str], extra_env: &[(&str, &str)]) -> (Vec<SyncEvent>, bool) {
+        let empty_config = self.scratch.path().join("empty.toml");
+        fs::write(&empty_config, "").unwrap();
         let source = format!("{}/", self.local.path().display());
-        let mut arguments = vec!["adbsync", "--adb-bin", FAKE_ADB];
+        let config_path = empty_config.to_string_lossy().into_owned();
+        let mut arguments = vec![
+            "adbsync",
+            "--config",
+            &config_path,
+            "--adb-backend",
+            "external",
+            "--adb-bin",
+            FAKE_ADB,
+        ];
         arguments.extend_from_slice(flags);
         arguments.extend(["push", &source, "/sdcard/dst"]);
-        let Action::Sync(config) = Cli::try_parse_from(arguments)
-            .unwrap()
-            .into_action()
-            .unwrap()
-        else {
-            panic!("expected a sync");
-        };
+
         let recorder = Recorder::default();
-        let result = temp_env_run(self.device.path(), || run_with_observer(&config, &recorder));
+        let result = isolated_env(self.device.path(), self.scratch.path(), extra_env, || {
+            let Action::Sync(config) = Cli::try_parse_from(arguments)
+                .unwrap()
+                .into_action()
+                .unwrap()
+            else {
+                panic!("expected a sync");
+            };
+            run_with_observer(&config, &recorder)
+        });
         (recorder.events(), result.is_ok())
     }
 }
 
-/// Runs `body` with `FAKE_ADB_ROOT` set, serialized against other tests here.
-fn temp_env_run<T>(root: &std::path::Path, body: impl FnOnce() -> T) -> T {
+/// Runs `body` in a clean environment: no `ADB*` variables, a scratch `HOME`
+/// and `XDG_CONFIG_HOME`, and `FAKE_ADB_ROOT` pointing at the fake device, plus
+/// `extra_env`. Serialized against the other tests here, because the
+/// environment belongs to the whole process.
+fn isolated_env<T>(
+    device: &std::path::Path,
+    scratch: &std::path::Path,
+    extra_env: &[(&str, &str)],
+    body: impl FnOnce() -> T,
+) -> T {
     static LOCK: Mutex<()> = Mutex::new(());
     let _guard = LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     // SAFETY: every test in this file holds `LOCK` while it reads or writes the
     // environment, and no other thread in this process touches it.
-    unsafe { std::env::set_var("FAKE_ADB_ROOT", root) };
+    unsafe {
+        for name in better_adb_sync_rs::config_env::ADB_VARIABLES {
+            std::env::remove_var(name);
+        }
+        for name in ["ADB", "ADBSYNC_ENV", "ADBSYNC_LOG", "NO_COLOR"] {
+            std::env::remove_var(name);
+        }
+        std::env::set_var("HOME", scratch);
+        std::env::set_var("XDG_CONFIG_HOME", scratch.join("xdg"));
+        std::env::set_var("FAKE_ADB_ROOT", device);
+        for (name, value) in extra_env {
+            std::env::set_var(name, value);
+        }
+    }
     body()
 }
 
@@ -191,4 +234,25 @@ fn a_failing_copy_is_reported_and_stops_the_sync() {
         }),
         "stops at the first failure: {events:?}"
     );
+}
+
+#[test]
+fn inherited_settings_cannot_send_the_sync_to_a_real_device() {
+    // A native backend over Wi-Fi with no fallback would reach a real device
+    // (or fail); the tests pin the external backend and the fake `adb`.
+    let fixture = Fixture::new();
+    put(fixture.local.path(), "a.txt", "alpha");
+
+    let (events, ok) = fixture.push_in(
+        &["--del"],
+        &[
+            ("ADBSYNC_ADB_BACKEND", "native"),
+            ("ADBSYNC_ADB_TRANSPORT", "wifi"),
+            ("ADBSYNC_ADB_ADDRESS", "192.0.2.1:5555"),
+            ("ADBSYNC_ADB_FALLBACK_EXTERNAL", "false"),
+        ],
+    );
+
+    assert!(ok, "{events:?}");
+    assert!(fixture.device.path().join("sdcard/dst/a.txt").exists());
 }

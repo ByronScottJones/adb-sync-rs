@@ -6,11 +6,11 @@ the specification is [`ENGINEERING.md`](ENGINEERING.md).
 
 ## 1. Status
 
-- Last updated: 2026-11-19T22:51:17Z
+- Last updated: 2026-11-19T23:21:08Z
 - In flight: the branch `feat/tui` (the progress hook of the former item H-7:
   `sync::run_with_observer` and `SyncEvent`). Its work is complete and
   verified. The terminal UI itself is now H-12.
-- Results last verified 2026-11-19T22:51:17Z:
+- Results last verified 2026-11-19T23:21:08Z:
   - `cargo fmt --all -- --check`: passes.
   - `cargo clippy --workspace --all-targets --all-features -- -D warnings`:
     passes.
