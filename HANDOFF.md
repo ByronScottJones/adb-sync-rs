@@ -6,41 +6,40 @@ the specification is [`ENGINEERING.md`](ENGINEERING.md).
 
 ## 1. Status
 
-- Last updated: 2026-11-18T01:58:58Z
-- In flight: the branch `feat/logging-levels` (named log levels, logs on
-  stderr, color rules; item H-6, DEC-2). Its work is complete and verified. The
-  owner requested a GitHub Copilot review, whose comments have not been read, so
-  review follow-up may still be needed. Nothing else is open.
-- Results last verified 2026-11-18T01:58:58Z:
+- Last updated: 2026-11-19T13:55:12Z
+- In flight: the branch `feat/handoff-tooling` (item H-9: the document
+  stamp script, `make docs/check`, the changelog entry template, the stale-item
+  tests, and a draft of the `/handoff` skill). Its work is complete and
+  verified. The skill was run once on it; see section 6 for what remains.
+- Results last verified 2026-11-19T13:55:12Z:
   - `cargo fmt --all -- --check`: passes.
   - `cargo clippy --workspace --all-targets --all-features -- -D warnings`:
     passes.
   - `cargo test --workspace --all-targets --all-features`: passes.
   - `cargo test --workspace --doc --all-features`: passes (no doc tests yet).
+  - `make docs/check` (Markdown lint, `tests/docs.rs`, `tests/spec.rs`): passes.
   - Integration tests need `python3`; they are skipped on Windows (`cfg(unix)`).
   - `cargo deny check`: passes, with two accepted advisories (`ENGINEERING.md`
     DEC-6, review by 2027-02-17).
   - CI: `.github/workflows/ci.yml` exists but has not run on GitHub yet; start it
-    by hand to verify the Linux and macOS jobs.
+    by hand to verify the Linux and macOS jobs. `ci/lint` now also runs
+    `make docs/check`, which needs `node` and downloads `markdownlint-cli2`.
 
 ## 2. Resume here
 
-1. Find the open pull request for `feat/logging-levels` with
-   `ghx pr list --head feat/logging-levels`. If the owner has merged it, skip to
-   step 3.
-2. Read its review comments with
-   `ghx api repos/ByronScottJones/adb-sync-rs/pulls/<number>/comments` and
-   `.../reviews`. Fix each valid finding on the same branch, add a test that
-   fails before the fix (earlier Copilot findings were all real: a hook gap, a
-   missing pull-direction test, and a one-way drift check), add a "review
-   follow-up" line to the changelog entry, then commit and push. Reply on each
-   thread with the evidence (`ghx api .../comments/<id>/replies -f body=...`),
-   but do not resolve threads; the owner does that. Posting replies speaks for
-   the owner, so ask first if the owner is not present.
-3. Start H-5 from an up-to-date `main`. Create the branch with
+1. Check whether the pull request for the branch in section 1 has merged. If it
+   has not, ask the owner before starting new work on top of it.
+2. Start H-5 from an up-to-date `main`. Create the branch with
    `git switch -c <name> origin/main`, then check `git branch --show-current`.
-   In the sandbox `git switch -C` fails silently (it cannot write
-   `.git/config`) and a later commit lands on the old branch.
+   In the sandbox the switch can half-fail (it cannot write `.git/config`): the
+   branch is created but `HEAD` stays on the old branch, and a later commit
+   lands there. If so, run `git switch <name>`.
+3. When Copilot or the owner leaves review comments, fix each valid finding on
+   the same branch with a test that fails before the fix (every earlier finding
+   was real), add a "Review follow-up" line to the changelog entry, then commit
+   and push with `git push origin <branch>` (new branches have no upstream).
+   Reply on each thread with the evidence, but do not resolve threads; the owner
+   does that. Posting replies speaks for the owner, so ask first.
 
 Run first, on whichever branch you are on:
 
@@ -49,13 +48,17 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-targets --all-features
 cargo deny check
+make docs/check
 ```
 
-Order of the remaining work: H-9, H-5, H-7. H-9 goes first because it cuts the
-cost of the document updates that every later branch needs. Each is its own branch and pull request.
-The owner merges each before the next dependent one starts. When branches are
-stacked, merge them in order from the base up (the owner has asked for this to
-be stated plainly).
+At the end of a branch, update the documents with the `handoff` skill steps in
+`docs/handoff-skill.md`, and finish with `make docs/stamp ARGS=--apply` and
+`make docs/check`.
+
+Order of the remaining work: H-5, then H-7. Each is its own branch and pull
+request. The owner merges each before the next dependent one starts. When
+branches are stacked, merge them in order from the base up (the owner has asked
+for this to be stated plainly).
 
 ## 3. In progress
 
@@ -67,60 +70,10 @@ Owner of every item: Byron Scott Jones, with an AI agent assisting.
 
 | ID | Item | Reason | Acceptance criteria | Blocked by |
 | --- | --- | --- | --- | --- |
-| H-9 | Handoff and changelog tooling (a `/handoff` skill and helper scripts) | Each branch has needed a hand-written update of `ENGINEERING.md`, `HANDOFF.md`, and `CHANGELOG.md`, done as large scripted edits across three or four files plus README and guides. It is the biggest recurring token cost and the likeliest place for the documents to drift; the owner asked to be told when it got large, and it did | See the list below this table | none |
 | H-5 | Config layout and self-reporting | DEC-3 and the global rule that every executable has `--libs-version` and `--sbom` | Six-level precedence; `adbsync_config*.toml`; platform paths; `ADBSYNC_*` variables; default-file generator; old names read as deprecated fallbacks with a warning; schema validation that never echoes values; `--libs-version` and `--sbom` output match `make libs-version` and `make sbom` (the binary needs the SBOM embedded at build time; decide how, for example `include_str!` of a file `build.rs` writes); `ENGINEERING.md` section 3 updated | none |
 | H-7 | Terminal UI (`ratatui` with `crossterm`) | DEC-5 | Full-window TUI that picks local and Android files and folders, shows the planned `Diff` before running, and monitors transfers (per-file state, bytes, errors, cancel); built on the existing planner and `AdbBackend`; follows `agents/tui.md` (help options, manpage, HTML help, resize handling, keyboard map, `NO_COLOR`, terminal restore on exit and signals, non-interactive fallback); theme colors from config; tests drive it with a fake backend; spec section added | H-5; needs an `AdbBackend` transfer-progress hook, since the native backend reports none |
 
-### H-9 scope
-
-Acceptance criteria for H-9, in the order to build them:
-
-1. `scripts/docs-stamp.sh` prints the current time as ISO 8601 UTC, and with
-   `--apply` rewrites the three timestamp lines (`Last updated`, `Results last
-   verified` in `HANDOFF.md`, and `Last reviewed against the code` in
-   `ENGINEERING.md`). Today these are edited by hand and are easy to forget.
-2. `make docs/check` runs markdownlint (`npx markdownlint-cli2`, with the
-   committed config), `tests/docs.rs`, and `tests/spec.rs` in one command, and
-   `ci/lint` calls it. Markdown lint currently runs only by hand and in no
-   Makefile target or CI job.
-3. A `handoff` skill that drives the update at the end of a branch. It should:
-   read `git status`, `git log origin/main..HEAD`, and the current
-   `HANDOFF.md`; run the verification commands and record their results;
-   remove finished items from `HANDOFF.md` and add the `CHANGELOG.md` entry from
-   the template in `agents/coding.md` (no commit ids, pull request numbers, or
-   merge state; ISO UTC stamps); update `ENGINEERING.md` where behavior or
-   requirements changed; run `scripts/docs-stamp.sh --apply` and
-   `make docs/check`; and print the one-line summary the owner reads. It must
-   write nothing outside the project and must not commit unless asked.
-4. A changelog entry template file the skill fills in, so entries have the same
-   fields every time (branch, entry written, worked on by, what it did, spec and
-   docs, verification, not exercised).
-5. A test that fails when `HANDOFF.md` lists an item ID that the changelog or
-   the spec marks as done, or the reverse. This catches a stale handoff.
-6. Handoff lessons already learned, to build in: record unverified areas
-   honestly; never record review state, merge state, or numbers of pull requests
-   (`tests/docs.rs` enforces it, even inside a warning); move a finished item out of the
-   outstanding table in the same branch that finishes it.
-
-Notes for whoever builds it:
-
-- The agent sandbox denies writes to `.claude/skills` and `.claude/hooks`, so
-  the owner has to create the skill file, or allow the write, or place the skill
-  in the user-level skills folder. Draft it in `docs/handoff-skill.md` first and
-  let the owner install it.
-- `make changelog/status` already prints, for each entry, the commit that merged it, the pull
-  request, and merge time from git, so the skill never needs to copy them.
-- Measure the saving: a documentation update for one branch took one large
-  scripted edit across `ENGINEERING.md`, `HANDOFF.md`, `CHANGELOG.md`, and
-  usually `README.md` and a guide. A skill and the stamp script should shrink
-  that to filling in the changelog entry and the spec sections that changed.
-
 ## 5. Decisions needed
-
-- Handoff skill location (H-9): a project skill (`.claude/skills/handoff/`,
-  versioned with this repository) or a user-level skill that serves every
-  project under `~/.agents`. Recommendation: build it generic and keep it at
-  user level, with this project's template and scripts in the repository.
 
 - Log levels: the owner asked for `none`, `minimal`, and `verbose`; the code has
   a fourth, `normal`, for the previous default so that output does not change.
@@ -149,6 +102,15 @@ Notes for whoever builds it:
 - Real-device behavior is verified only by the manual procedure in
   `docs/developer-guide.md`. No automated device test exists.
 - The native backend reports no transfer progress.
+- The `handoff` skill (`docs/handoff-skill.md`) was run once, on the branch
+  that added it, and corrected from what that run found. The corrected draft
+  has not been run again, and the installed copy under `~/.agents/skills` is
+  current only after the owner runs `scripts/install-handoff-skill.sh` outside
+  the sandbox again; the installer is tested only against a temporary
+  directory. Run the skill on the next branch and fix it where it falls short.
+- `tests/docs.rs` rejects commit ids, pull request numbers, and a few fixed
+  phrases, but not every wording of review or merge state; keep such state out
+  by hand.
 - Design weaknesses worth deciding on (no item yet; recommendations):
   - A file edited within the same minute as its copy is not re-synced, because
     comparison uses `mtime` at minute resolution only. Recommend adding size to
@@ -182,7 +144,7 @@ Notes for whoever builds it:
   project's own `target/` are normal. Use `$TMPDIR` inside the sandbox;
   outside it `$TMPDIR` is a different directory, so use an absolute path
   (`/tmp/claude-501/...`) and check that it exists before `cd`.
-- Real phone: a Samsung SM-S938U1 (serial `R5CY12K354B`) was used once. adb
+- Real phone: the owner's Samsung SM-S938U1 was used once (`adb devices` shows its serial). adb
   cannot see USB devices from inside the sandbox; the adb server had to be
   restarted outside it (`adb kill-server`, then a command with the sandbox
   disabled). Test only under a disposable folder such as `/sdcard/adbsync-test`
@@ -191,6 +153,8 @@ Notes for whoever builds it:
 - The sandbox also blocks opening a pseudo terminal, so terminal behavior (color,
   and later the TUI) needs a command run with the sandbox disabled, in a
   temporary directory.
+- The agent sandbox cannot write `~/.agents`; anything that belongs there (the
+  `handoff` skill) is installed by the owner with a script, outside the sandbox.
 - `ghx` is the GitHub command. Quote heredocs that hold pull request bodies
   with `'EOF'` and do not add backslashes before backticks.
 - Inside the agent sandbox, Rust builds print `xcrun` cache errors. They are

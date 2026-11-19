@@ -1,7 +1,7 @@
 # ENGINEERING: adb-sync-rs
 
 - Status: active development, pre-1.0
-- Last reviewed against the code: 2026-11-18T01:58:58Z
+- Last reviewed against the code: 2026-11-19T13:55:12Z
 - Base branch: `main`
 - Audience: engineers and agents who must understand, rebuild, or extend the
   project without having seen the code.
@@ -346,11 +346,12 @@ The planner does not depend on subprocesses, filesystems, or the network.
 | `src/logging.rs` | `tracing` subscriber setup |
 | `tests/cli.rs` | Integration tests that run the binary against the fake `adb` |
 | `tests/spec.rs` | Tests that keep this specification true |
-| `tests/docs.rs` | Tests that keep `HANDOFF.md` and `CHANGELOG.md` free of git-derived facts |
+| `tests/docs.rs` | Tests that keep `HANDOFF.md` and `CHANGELOG.md` free of git-derived facts and in step with each other and the spec, and test `scripts/docs-stamp.sh` |
 | `tests/fixtures/fake-adb` | Python fake `adb`: maps device paths into a directory, logs calls |
 | `.github/workflows/ci.yml` | CI, manual by default; calls the `ci/*` Makefile targets |
 | `Makefile` | Task runner (twelve-section layout) |
-| `scripts/libs-version.sh`, `scripts/sbom.sh`, `scripts/checksums.sh`, `scripts/changelog-status.sh` | Logic behind the Makefile targets of the same names |
+| `scripts/libs-version.sh`, `scripts/sbom.sh`, `scripts/checksums.sh`, `scripts/changelog-status.sh`, `scripts/docs-stamp.sh` | Logic behind the Makefile targets of the same names |
+| `scripts/install-handoff-skill.sh` | Installs the `handoff` skill (`docs/handoff-skill.md`) at user level, outside the agent sandbox |
 | `scripts/githooks/pre-commit` | Pre-commit hook: fmt, clippy, deny, tests |
 
 Key types: `Cli` and `Config` (options), `AdbRuntimeConfig` (backend options),
@@ -406,7 +407,7 @@ with fallback enabled is logged at `warn` and retried on the external backend.
 
 Rust 2024 edition on stable. The minimum supported version is `rust-version`
 1.98 in `Cargo.toml`; `rust-toolchain.toml` selects the same channel and the CI
-workflow (H-4) MUST agree with both. Formatting follows `rustfmt.toml`. Lints
+workflow MUST agree with both. Formatting follows `rustfmt.toml`. Lints
 are set in the `[lints]` tables of `Cargo.toml`: `clippy::all` and
 `clippy::pedantic` plus the restriction lints of `agents/rust_style_guide.md`.
 `clippy.toml` allows `unwrap` and `expect` in tests only. A suppressed lint
@@ -445,7 +446,8 @@ License: Apache-2.0 (decision DEC-1).
   `agents/makefile.md`, compatible with GNU Make 3.81. Sections 7 (containers)
   and 8 (database) are marked not applicable. Targets: `build/*`, `run/*`,
   `fmt`, `fmt/check`, `lint`, `test`, `test/unit`, `test/integration`,
-  `test/doc`, `coverage`, `deny`, `changelog/status`, `libs-version`, `sbom`,
+  `test/doc`, `coverage`, `deny`, `changelog/status`, `docs/check`,
+  `docs/stamp`, `libs-version`, `sbom`,
   `sbom/install`, `release/package`, `release/checksums`, `release/verify`,
   `ci/*`, `clean`, `distclean`, and `purge` (needs `CONFIRM=yes` and checks it
   before removing anything). `ci/*` targets set `FROZEN=1` (lock file only)
@@ -454,6 +456,10 @@ License: Apache-2.0 (decision DEC-1).
   with `cargo-cyclonedx` pinned by `CARGO_CYCLONEDX_VERSION`, and
   `make changelog/status` prints each changelog entry's merge commit, pull
   request, and merge time from git.
+  `make docs/check` runs the Markdown lint, `tests/docs.rs`, and
+  `tests/spec.rs`, and `ci/lint` calls it; `make docs/stamp` prints the UTC time
+  and, with `ARGS=--apply`, writes it into the three document timestamps
+  (`scripts/docs-stamp.sh`).
 - CI: `.github/workflows/ci.yml` runs `make ci/deps`, `ci/lint`, `ci/test`, and
   `ci/build` on Linux and macOS, and `cargo deny check`. It runs only when started by hand, or when the repository
   variable `AUTO_CI` is `true`. Its Rust toolchain MUST equal
@@ -462,7 +468,8 @@ License: Apache-2.0 (decision DEC-1).
   `git config core.hooksPath scripts/githooks`.
 - Integration tests are Unix-only and need `python3` for the fake `adb`.
 - Pinned tool versions: the Rust channel is pinned (see section 9).
-  `cargo-deny` and `cargo-cyclonedx` pins arrive with H-3 and H-4.
+  `cargo-cyclonedx` is pinned by `CARGO_CYCLONEDX_VERSION` and `markdownlint-cli2`
+  by `MARKDOWNLINT_VERSION`, both in the `Makefile`; `cargo-deny` is not pinned.
 
 ## 11. Verification plan
 
@@ -475,6 +482,8 @@ License: Apache-2.0 (decision DEC-1).
 | Behavior on a real device | Manual procedure in `docs/developer-guide.md` | Manual only |
 | Specification matches code | `tests/spec.rs`: dependency table, `rust-version`, CI toolchain, command line table, error messages, requirement IDs; the section 5.4 worked example is a unit test | Present |
 | `HANDOFF.md` and `CHANGELOG.md` hold no commit ids, pull request numbers, or merge state, and carry timestamps | `tests/docs.rs` | Present |
+| A finished item is gone from `HANDOFF.md`, and the spec names only open items | `tests/docs.rs` | Present |
+| `scripts/docs-stamp.sh` rewrites exactly the three timestamp lines | `tests/docs.rs` | Present |
 
 Realistic validation: run the manual device procedure against a disposable
 path, with `--dry-run` first. Results of each run are recorded in

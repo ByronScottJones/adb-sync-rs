@@ -2,13 +2,67 @@
 
 Every unit of work, newest first, one entry per branch. Entries hold only what
 was known when the work was done; pull request numbers, merge times, and commit
-ids are not recorded here and come from git (`make changelog/status` once H-3
-in [`HANDOFF.md`](HANDOFF.md) lands). All timestamps are ISO 8601 UTC and mark
-when the entry was written.
+ids are not recorded here and come from git (`make changelog/status`). All
+timestamps are ISO 8601 UTC and mark when the entry was written.
 
 People: Byron Scott Jones (GitHub `ByronScottJones`; owner, author, reviewer,
 and merger). Git aliases: "Byron Scott Jones @ Elsevier" and the
 `byronjones-elsevier` noreply address.
+
+---
+
+## feat/handoff-tooling: document stamp script, docs check, and handoff skill draft
+
+- Branch: `feat/handoff-tooling`, base `main`
+- Entry written: 2026-11-19T13:55:11Z
+- Worked on by: Byron Scott Jones (owner, reviewer); Claude Sonnet 5.5, via
+  Claude Code (author)
+- What it did:
+  - Added `scripts/docs-stamp.sh`: it prints the current UTC time, and with
+    `--apply` rewrites the three timestamp lines (`Last updated` and `Results
+    last verified` in `HANDOFF.md`, `Last reviewed against the code` in
+    `ENGINEERING.md`). It writes nothing unless all three lines exist.
+  - Added `make docs/check` (Markdown lint with `markdownlint-cli2` pinned by
+    `MARKDOWNLINT_VERSION`, then `tests/docs.rs` and `tests/spec.rs`) and
+    `make docs/stamp`. `ci/lint` now runs `docs/check`, so the Markdown lint
+    runs in CI for the first time.
+  - Added `globs` to `.markdownlint-cli2.jsonc`: without it `make docs/check`
+    linted zero files and so checked nothing. `make docs/check` now also fails
+    when the linter reports no files checked.
+  - Added `docs/changelog-entry-template.md`, the entry every branch fills in.
+  - Added tests that fail when `HANDOFF.md` lists an item the changelog says
+    was removed, when `ENGINEERING.md` names an item the handoff no longer
+    lists, when the handoff repeats an item ID, and when the template loses a
+    field. The last check found three stale item references in
+    `ENGINEERING.md` (H-3 and H-4, already done), which are now reworded.
+  - Drafted the `handoff` skill in `docs/handoff-skill.md`, ran it once on this
+    branch, and corrected it from the run: a path for fixing an existing entry
+    and refreshing its stamp, reading the real diff, fetching first, the banned
+    phrases, a check that the lint saw files, the order of bullets and stamp,
+    and a "Not exercised" checklist. Added
+    `scripts/install-handoff-skill.sh`, which installs it at user level
+    (`~/.agents/skills/handoff/`) with the stamp script and the template. The
+    sandbox cannot write `~/.agents`, so the owner runs the installer.
+- Spec and docs: `ENGINEERING.md` sections 6, 10, and 11 (file table, Makefile
+  targets, pinned tools, verification plan); `docs/developer-guide.md`;
+  `HANDOFF.md` H-9 removed; the skill is installed at user level.
+- Verification: the new tests were written first and failed (the stamp script
+  was missing, and the spec held stale item references). Each of the item
+  tests, and the template test, was then mutated (an `H-9 removed.` line, a
+  stale `H-4` in the spec, a missing template field) and failed as intended,
+  and the files were restored. The installer is tested against a temporary
+  skills directory. `cargo fmt --all -- --check`, clippy with
+  `-D warnings`, the full test suite, the doc tests (none exist yet),
+  `cargo deny check`, and `make docs/check` pass. The zero-file guard was tested
+  by removing the `globs` line, which made `make docs/check` fail, and the line
+  was restored. The skill was run once, from `docs/handoff-skill.md` by an
+  agent following its steps, to check the entry and the handoff against the
+  diff.
+- Not exercised: the corrected skill (not run again) and the installer against
+  the real `~/.agents/skills` (tested only against a temporary directory; the
+  sandbox cannot write there); `make docs/check` inside GitHub Actions (CI has not run, and `npx` needs network access there);
+  `scripts/docs-stamp.sh` on a GNU/Linux host (it avoids `sed -i` and uses only
+  `awk`, `grep`, and `date -u`, but was run on macOS only); Windows.
 
 ---
 

@@ -1,4 +1,5 @@
 {
   // Snapshots of ~/.agents are linted at their source, so they are not linted here.
+  "globs": ["*.md", "docs/**/*.md"],
   "ignores": ["agents/**", "node_modules/**", "target/**"]
 }

@@ -126,6 +126,15 @@ need `python3`. `tests/spec.rs` and `tests/docs.rs` keep `ENGINEERING.md`,
 `HANDOFF.md`, and `CHANGELOG.md` true; when one fails, fix whichever of the
 document or the code is wrong.
 
+`make docs/check` runs the Markdown lint (`markdownlint-cli2`, pinned in the
+`Makefile`; needs `node`), `tests/docs.rs`, and `tests/spec.rs`, and `ci/lint`
+calls it. At the end of a branch, run the verification commands, then
+`make docs/stamp ARGS=--apply` to write the three document timestamps. The
+`handoff` skill draft in `docs/handoff-skill.md` and the entry template in
+`docs/changelog-entry-template.md` drive the rest of the document update.
+Install the skill for every project with `scripts/install-handoff-skill.sh`
+(it writes `~/.agents/skills/handoff/`; run it outside an agent sandbox).
+
 Install the pre-commit hook (format, clippy, deny, tests) once per clone:
 
 ```sh
