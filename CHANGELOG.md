@@ -14,7 +14,7 @@ and merger). Git aliases: "Byron Scott Jones @ Elsevier" and the
 ## feat/config-layout: layered configuration and `adbsync config init`
 
 - Branch: `feat/config-layout`, base `main`
-- Entry written: 2026-11-19T15:16:32Z
+- Entry written: 2026-11-19T15:21:11Z
 - Worked on by: Byron Scott Jones (owner, reviewer); Claude Sonnet 5.5, via
   Claude Code (author)
 - What it did:
@@ -68,7 +68,10 @@ and merger). Git aliases: "Byron Scott Jones @ Elsevier" and the
   of corrections (not run again), and its installed copy until the owner runs
   the installer again.
 - Notes: the `handoff` skill ran on this branch as its second real run; its
-  findings are applied in `docs/handoff-skill.md`.
+  findings are applied in `docs/handoff-skill.md`. The findings of both runs,
+  what is fixed, and what needs a tool are written down in
+  `docs/handoff-skill-issues.md`, a brief for a separate session under
+  `~/.agents` that will make the skill generic.
 
 ---
 

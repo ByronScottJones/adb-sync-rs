@@ -6,12 +6,12 @@ the specification is [`ENGINEERING.md`](ENGINEERING.md).
 
 ## 1. Status
 
-- Last updated: 2026-11-19T15:16:32Z
+- Last updated: 2026-11-19T15:21:35Z
 - In flight: the branch `feat/config-layout` (the configuration half of the
   former item H-5: six-level precedence, `adbsync_config*.toml` names, platform
   paths, `ADBSYNC_*` variables, deprecated old names, and `adbsync config
   init`). Its work is complete and verified. The self-reporting half is now H-10.
-- Results last verified 2026-11-19T15:16:32Z:
+- Results last verified 2026-11-19T15:21:35Z:
   - `cargo fmt --all -- --check`: passes.
   - `cargo clippy --workspace --all-targets --all-features -- -D warnings`:
     passes.
@@ -106,7 +106,10 @@ Owner of every item: Byron Scott Jones, with an AI agent assisting.
   item) has not been run again. The installed copy under `~/.agents/skills` is
   current only after the owner runs `scripts/install-handoff-skill.sh` outside
   the sandbox again; the installer is tested only against a temporary
-  directory.
+  directory. The owner will carry further skill work to a separate session
+  under `~/.agents`, so it serves every project; `docs/handoff-skill-issues.md`
+  is the brief for it (the findings, what is fixed, what needs a tool, and the
+  proposals).
 - `tests/docs.rs` rejects commit ids, pull request numbers, and a few fixed
   phrases, but not every wording of review or merge state; keep such state out
   by hand.
