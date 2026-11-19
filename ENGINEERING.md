@@ -66,6 +66,13 @@ Non-goals:
   external backend unless `--no-adb-fallback` is given.
 - REQ-CFG-1: ADB settings MUST be readable from a TOML file; command line
   values MUST override file values.
+- REQ-CFG-2: Configuration MUST be layered from six sources in the order of 3.3
+  (defaults, global file, environment-specific file, local file, `ADBSYNC_*`
+  variables, command line), the higher source winning; the old file names MUST
+  still be read, below every new file, with a deprecation warning.
+- REQ-CFG-3: `adbsync config init` MUST write a valid default file that keeps an
+  existing file unless `--force` is given. An error about configuration MUST
+  NOT echo a configuration or environment value.
 - REQ-LOG-1: Diagnostic output MUST go through `tracing`, to standard error,
   with the named levels `none`, `minimal`, `normal`, and `verbose` selectable
   from the command line, the environment, and the config file (3.5).
@@ -93,6 +100,9 @@ Non-goals:
 ### 3.1 Command line
 
 `adbsync [OPTIONS] <push|pull> <ARGS>`
+
+`adbsync config init [--stdout | --path FILE] [--force]` writes the default
+configuration file (3.3); it does not need `adb`.
 
 | Option | Meaning | Default |
 | --- | --- | --- |
@@ -142,28 +152,76 @@ TOML, with unknown keys rejected. All keys are under `[adb]`, kebab-case:
 `external-options` (array of `[option, value]` pairs), `encoding`. The
 `[logging]` table has one key, `level` (3.5).
 
-Discovery order, first existing file wins, when `--config` is absent:
+Settings come from six sources, applied from the lowest priority to the highest;
+the last source that sets a key wins, and a source that does not set a key
+leaves the earlier value alone (`agents/configuration.md`):
 
-1. `adbsync.toml` in the working directory.
-2. `.adbsync.toml` in the working directory.
-3. `$XDG_CONFIG_HOME/adb-sync-rs/config.toml`; otherwise `%APPDATA%` (or
-   `%USERPROFILE%`) `\adb-sync-rs\config.toml` on Windows; otherwise
-   `$HOME/.config/adb-sync-rs/config.toml`.
+1. Built-in defaults.
+2. The global file `adbsync_config.toml`: the system-wide copy, then the
+   user-specific copy.
+3. The environment-specific file `adbsync_config_<name>.toml`, from the same two
+   directories, read only when `ADBSYNC_ENV=<name>` is set. `<name>` is at most
+   64 letters, digits, `-`, and `_`; anything else is an error that does not
+   echo it, because the name becomes part of a file name.
+4. The local file `adbsync_config_local.toml` in the working directory, for
+   development overrides; it is not committed (`.gitignore` lists it).
+5. `ADBSYNC_*` environment variables (3.4).
+6. Command line options.
 
-An explicit `--config` path that cannot be read is an error. Exception: the
-layout does not yet follow `agents/configuration.md` (no environment-variable
-layer, no environment-specific file, no default-file generator); tracked as
-HANDOFF item H-5, with decision DEC-3 governing the migration.
+Where the directories are (`<app>` is `adb-sync-rs`). `XDG_CONFIG_HOME`, when
+set and not empty, replaces the user directory with `$XDG_CONFIG_HOME/<app>` on
+every platform:
 
-Merge rules: CLI scalars override file scalars; `external-flags` and
-`external-options` are additive, file values first, then CLI values.
+| Platform | User directory | System-wide directory |
+| --- | --- | --- |
+| Linux | `~/.config/<app>/` | `/etc/<app>/` |
+| macOS | `~/Library/Application Support/<app>/` | `/Library/Application Support/<app>/` |
+| Windows | `%APPDATA%\<app>\` (else `%LOCALAPPDATA%`) | `%PROGRAMDATA%\<app>\` |
+
+A file that does not exist is skipped. One that exists but cannot be read or
+parsed is an error that names the file, line, and column, never the value
+(section 7). `--config PATH` replaces files 2 to 4 with that one file, which
+MUST be readable; environment variables and the command line still apply on
+top of it.
+
+Merge rules: for a scalar the higher source wins. `external-flags` and
+`external-options` are additive across every source, lower first, so a flag set
+in the global file and another in the local file are both passed.
+
+Deprecated names (DEC-3): the old files `adbsync.toml` and `.adbsync.toml` in the
+working directory, and `config.toml` in the old user directory (`~/.config/adb-sync-rs/`,
+or `$XDG_CONFIG_HOME/adb-sync-rs/`, or `%APPDATA%\adb-sync-rs\`) are still read,
+the first one found only, just above the built-in defaults, so any new-named file
+overrides it. Each use logs a warning that names the file and the new name to
+give it (`adbsync_config_local.toml` for the working-directory names,
+`adbsync_config.toml` for the user one). They will stop being read in a later
+release.
+
+Default file: `adbsync config init` writes a file with every key commented out,
+showing its default or an example, and the order above, to the user directory
+(`adbsync_config.toml`), or to `--path FILE`, or prints it with `--stdout`. It
+refuses to replace an existing file unless `--force` is given, and creates the
+directory when needed. Uncommenting every key in it gives a valid file
+(`src/config_init.rs` tests this).
 
 ### 3.4 Environment variables
 
 - `ADB`: path to the `adb` executable.
 - `ANDROID_HOME`: root of the Android SDK; `platform-tools/adb` is tried.
 - `PATH`: searched for `adb` (`adb.exe` on Windows).
-- `XDG_CONFIG_HOME`, `HOME`, `APPDATA`, `USERPROFILE`: config discovery.
+- `XDG_CONFIG_HOME`, `HOME`, `APPDATA`, `LOCALAPPDATA`, `PROGRAMDATA`,
+  `USERPROFILE`: config discovery (3.3).
+- `ADBSYNC_ENV`: the environment name whose `adbsync_config_<name>.toml` is read
+  (3.3).
+- `ADBSYNC_LOG`: the log level (3.5).
+- `ADBSYNC_ADB_*`: the `[adb]` keys, level 5 of the precedence in 3.3:
+  `ADBSYNC_ADB_BACKEND`, `ADBSYNC_ADB_TRANSPORT`, `ADBSYNC_ADB_ADDRESS`,
+  `ADBSYNC_ADB_PRIVATE_KEY`, `ADBSYNC_ADB_USB_VENDOR_ID`,
+  `ADBSYNC_ADB_USB_PRODUCT_ID`, `ADBSYNC_ADB_FALLBACK_EXTERNAL` (`true`,
+  `false`, `1`, or `0`), `ADBSYNC_ADB_EXTERNAL_BIN`, and `ADBSYNC_ADB_ENCODING`.
+  The list keys `external-flags` and `external-options` have no variable. A
+  variable that is empty counts as unset; an invalid value is an error that
+  names the variable and never echoes the value.
 
 `adb` is located in the order: `--adb-bin` or config `external-bin`, then `ADB`,
 then `ANDROID_HOME`, then `PATH`. If none exists the error is
@@ -331,10 +389,12 @@ The planner does not depend on subprocesses, filesystems, or the network.
 
 | File | Purpose |
 | --- | --- |
-| `src/main.rs` | Parse CLI, initialize logging, run sync, map errors to exit 1 |
+| `src/main.rs` | Parse CLI, initialize logging, run sync or `config init`, map errors to exit 1 |
 | `src/lib.rs` | Library root exposing the modules |
 | `src/cli.rs` | `clap` definitions, config merge, `Config` construction |
-| `src/config_file.rs` | TOML config structures and discovery |
+| `src/config_file.rs` | TOML config structures, platform locations, file layering, merge rules, deprecated names |
+| `src/config_env.rs` | The `ADBSYNC_ADB_*` environment variables as a config layer |
+| `src/config_init.rs`, `src/default_config.toml` | The default-file generator behind `config init`, and the file it writes |
 | `src/sync.rs` | Run sequence, tree diff, exclude matching, execution |
 | `src/tree.rs` | `TreeNode`, `Metadata`, tree logging |
 | `src/fs/mod.rs` | `FileSystem` trait and shared tree traversal |
@@ -395,6 +455,7 @@ messages:
 | `AdbNotFound` | `adb executable not found; set --adb-bin or ADB` |
 | `AdbConfig` | `invalid adb configuration: {message}` |
 | `NativeAdb` | `native adb backend failed: {message}` |
+| `ConfigWrite` | `failed to write config {path:?}: ...` |
 | `ConfigRead`, `ConfigParse` | `failed to read config {path:?}: ...`, `failed to parse config {path:?} at line N, column M: ...` |
 | `RefuseOverwrite` | `refusing to overwrite {kind} {dest} with {kind} {src}; use --force if this is intended` |
 | `DestinationSymlink` | `destination is a symlink: {path}; refusing because the target behavior is ambiguous` |
@@ -477,6 +538,7 @@ License: Apache-2.0 (decision DEC-1).
 | --- | --- | --- |
 | REQ-PLAN-1..4, REQ-SAFE-1, REQ-EXC-1 | Unit tests in `src/sync.rs` with fake filesystems | Present |
 | REQ-ADB-1, REQ-CFG-1 | Unit tests in `src/cli.rs` and `src/config_file.rs` | Partial |
+| REQ-CFG-2, REQ-CFG-3 | Unit tests in `src/config_file.rs`, `src/config_env.rs`, and `src/config_init.rs` (paths per platform, merge rules, layer order, deprecated names, variables, the default file); integration tests in `tests/cli.rs` that run every layer through the binary | Present |
 | Android `ls` parsing | Unit tests in `src/adb/parser.rs` | Present |
 | REQ-SAFE-1..5, REQ-PLAN-2, REQ-PLAN-4, REQ-EXC-1, REQ-ADB-2, exit codes | Integration tests in `tests/cli.rs` with the fake `adb`; removal planner unit tests in `src/sync.rs` | Present |
 | Behavior on a real device | Manual procedure in `docs/developer-guide.md` | Manual only |
@@ -505,7 +567,8 @@ test, and each unhappy path of the planner is covered.
   precedence, `adbsync_config*.toml` names, platform paths, `ADBSYNC_*`
   environment variables, and a default-file generator. The current file names
   stay as deprecated fallbacks for one release (owner decision, 2026-11-17).
-  Consequence: a migration note is needed in the release notes (H-5).
+  Consequence: a migration note is needed in the release notes; the end-user guide
+  has one.
 - DEC-4 (Telemetry): No OpenTelemetry export. Rationale: `adbsync` is a
   short-lived CLI, so `observability.md` for services is applied only to its
   local-logging and privacy rules. Alternative: `tracing-opentelemetry`.

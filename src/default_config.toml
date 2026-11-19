@@ -1,0 +1,50 @@
+# adb-sync-rs configuration.
+#
+# Every setting is commented out and shows its default or an example. Remove
+# the "#" from a key to set it. Settings are read in this order, and a later
+# source overrides an earlier one:
+#
+#   1. built-in defaults
+#   2. adbsync_config.toml (system-wide, then your user directory)
+#   3. adbsync_config_<name>.toml, when ADBSYNC_ENV=<name> is set
+#   4. adbsync_config_local.toml in the working directory (do not commit it)
+#   5. ADBSYNC_* environment variables
+#   6. command line options
+#
+# Unknown keys are rejected. Error messages name the file, line, and column but
+# never print a value.
+
+[adb]
+# Which adb implementation to use: "external", "native", or "auto".
+#backend = "external"
+
+# How the native backend reaches the device: "auto", "usb", or "wifi".
+#transport = "auto"
+
+# Wi-Fi device address, HOST:PORT.
+#address = "192.0.2.10:43743"
+
+# ADB private key for the native backend.
+#private-key = "/path/to/adbkey"
+
+# USB ids for the native backend; give both or neither. Decimal or 0x hex.
+#usb-vendor-id = 0x04e8
+#usb-product-id = 0x6860
+
+# Fall back to the external adb when the native backend fails.
+#fallback-external = true
+
+# The external adb executable, when it is not on PATH, in ADB, or in ANDROID_HOME.
+#external-bin = "/path/to/adb"
+
+# Extra adb flags without the dash, and extra options as [option, value] pairs.
+# Lists from lower sources are kept and these are added after them.
+#external-flags = []
+#external-options = []
+
+# Encoding of adb output.
+#encoding = "UTF-8"
+
+[logging]
+# How much to report: "none", "minimal", "normal", or "verbose".
+#level = "normal"

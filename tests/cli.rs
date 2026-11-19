@@ -69,19 +69,53 @@ impl Fixture {
     }
 
     fn command(&self, flags: &[&str]) -> assert_cmd::Command {
+        let mut command = self.bare_command();
+        command.args(["--adb-bin", FAKE_ADB]).args(flags);
+        command
+    }
+
+    /// The binary with a clean environment and the fake `adb` root, but no
+    /// `--adb-bin`, so the `adb` to run comes from configuration.
+    fn bare_command(&self) -> assert_cmd::Command {
         let mut command = cargo_bin_cmd!("adbsync");
         command
             .current_dir(self.local.path())
             .env_remove("ADB")
             .env_remove("XDG_CONFIG_HOME")
             .env_remove("ADBSYNC_LOG")
+            .env_remove("ADBSYNC_ENV")
+            .env_remove("ADBSYNC_ADB_BACKEND")
+            .env_remove("ADBSYNC_ADB_EXTERNAL_BIN")
             .env_remove("NO_COLOR")
             .env("HOME", self.scratch.path())
+            .env("XDG_CONFIG_HOME", self.config_home())
             .env("FAKE_ADB_ROOT", self.device.path())
-            .env("FAKE_ADB_LOG", self.log_path())
-            .args(["--adb-bin", FAKE_ADB])
-            .args(flags);
+            .env("FAKE_ADB_LOG", self.log_path());
         command
+    }
+
+    /// The user configuration root the tests point `XDG_CONFIG_HOME` at.
+    fn config_home(&self) -> PathBuf {
+        self.scratch.path().join("xdg")
+    }
+
+    /// Writes `contents` as `name` in the user configuration directory.
+    fn put_user_config(&self, name: &str, contents: &str) {
+        let directory = self.config_home().join("adb-sync-rs");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join(name), contents).unwrap();
+    }
+
+    /// Writes `contents` as `name` in the working directory.
+    fn put_local_config(&self, name: &str, contents: &str) {
+        fs::write(self.local.path().join(name), contents).unwrap();
+    }
+
+    /// Pushes `src` with whatever configuration the test set up.
+    fn push_with(&self, mut command: assert_cmd::Command) -> Assert {
+        self.put_local("src/a.txt", "alpha", BASE);
+        let source = format!("{}/", self.local_path("src").display());
+        command.args(["push", &source, "/sdcard/dst"]).assert()
     }
 
     /// Pushes the local `src` directory contents to `/sdcard/dst`.
@@ -935,4 +969,209 @@ fn failed_native_backend_is_fatal_without_fallback() {
         .stderr(predicate::str::contains("native adb backend failed"));
 
     assert!(!fixture.device_path("sdcard/dst/a.txt").exists());
+}
+
+/// A config file that makes the fake `adb` the external `adb`.
+fn good_bin() -> String {
+    format!("[adb]\nexternal-bin = \"{FAKE_ADB}\"\n")
+}
+
+/// A config file that names an `adb` that does not exist.
+const BAD_BIN: &str = "[adb]\nexternal-bin = \"/nonexistent/adb\"\n";
+
+#[test]
+fn the_global_file_in_the_user_directory_is_read() {
+    // REQ-CFG-2, level 2.
+    let fixture = Fixture::new();
+    fixture.put_user_config("adbsync_config.toml", &good_bin());
+
+    fixture.push_with(fixture.bare_command()).success();
+
+    assert!(fixture.device_path("sdcard/dst/a.txt").exists());
+}
+
+#[test]
+fn the_local_file_beats_the_global_file() {
+    // REQ-CFG-2: level 4 over level 2, in both directions of the mistake.
+    let fixture = Fixture::new();
+    fixture.put_user_config("adbsync_config.toml", BAD_BIN);
+    fixture.put_local_config("adbsync_config_local.toml", &good_bin());
+    fixture.push_with(fixture.bare_command()).success();
+
+    let reversed = Fixture::new();
+    reversed.put_user_config("adbsync_config.toml", &good_bin());
+    reversed.put_local_config("adbsync_config_local.toml", BAD_BIN);
+    reversed.push_with(reversed.bare_command()).code(1);
+}
+
+#[test]
+fn the_environment_specific_file_needs_adbsync_env_and_sits_between_global_and_local() {
+    // REQ-CFG-2: level 3: over the global file, under the local file, read only when
+    // ADBSYNC_ENV names it.
+    let fixture = Fixture::new();
+    fixture.put_user_config("adbsync_config.toml", BAD_BIN);
+    fixture.put_user_config("adbsync_config_dev.toml", &good_bin());
+    fixture.push_with(fixture.bare_command()).code(1);
+
+    let selected = Fixture::new();
+    selected.put_user_config("adbsync_config.toml", BAD_BIN);
+    selected.put_user_config("adbsync_config_dev.toml", &good_bin());
+    let mut command = selected.bare_command();
+    command.env("ADBSYNC_ENV", "dev");
+    selected.push_with(command).success();
+
+    let local_wins = Fixture::new();
+    local_wins.put_user_config("adbsync_config_dev.toml", &good_bin());
+    local_wins.put_local_config("adbsync_config_local.toml", BAD_BIN);
+    let mut command = local_wins.bare_command();
+    command.env("ADBSYNC_ENV", "dev");
+    local_wins.push_with(command).code(1);
+}
+
+#[test]
+fn adbsync_env_that_is_not_a_plain_name_is_refused_without_echoing_it() {
+    // REQ-CFG-3
+    let fixture = Fixture::new();
+    let mut command = fixture.bare_command();
+    command.env("ADBSYNC_ENV", "../secret");
+
+    fixture
+        .push_with(command)
+        .code(1)
+        .stderr(predicate::str::contains("ADBSYNC_ENV"))
+        .stderr(predicate::str::contains("secret").not());
+}
+
+#[test]
+fn environment_variables_beat_files_and_the_command_line_beats_them() {
+    // REQ-CFG-2: level 5 over levels 2 to 4, and level 6 over level 5.
+    let fixture = Fixture::new();
+    fixture.put_user_config("adbsync_config.toml", BAD_BIN);
+    fixture.put_local_config("adbsync_config_local.toml", BAD_BIN);
+    let mut command = fixture.bare_command();
+    command.env("ADBSYNC_ADB_EXTERNAL_BIN", FAKE_ADB);
+    fixture.push_with(command).success();
+
+    let overridden = Fixture::new();
+    let mut command = overridden.bare_command();
+    command
+        .env("ADBSYNC_ADB_EXTERNAL_BIN", FAKE_ADB)
+        .args(["--adb-bin", "/nonexistent/adb"]);
+    overridden.push_with(command).code(1);
+}
+
+#[rstest]
+#[case::backend("ADBSYNC_ADB_BACKEND")]
+#[case::transport("ADBSYNC_ADB_TRANSPORT")]
+#[case::usb_vendor("ADBSYNC_ADB_USB_VENDOR_ID")]
+#[case::fallback("ADBSYNC_ADB_FALLBACK_EXTERNAL")]
+fn an_invalid_environment_value_names_the_variable_and_hides_the_value(#[case] variable: &str) {
+    let fixture = Fixture::new();
+    let mut command = fixture.command(&[]);
+    command.env(variable, "loud-secret");
+
+    fixture
+        .push_with(command)
+        .code(1)
+        .stderr(predicate::str::contains(variable))
+        .stderr(predicate::str::contains("loud-secret").not());
+}
+
+#[test]
+fn old_config_names_still_work_with_a_deprecation_warning() {
+    // REQ-CFG-2, DEC-3: the old names are read as fallbacks for one release.
+    let fixture = Fixture::new();
+    fixture.put_local_config("adbsync.toml", &good_bin());
+
+    fixture
+        .push_with(fixture.bare_command())
+        .success()
+        .stderr(predicate::str::contains("deprecated"))
+        .stderr(predicate::str::contains("adbsync_config_local.toml"));
+    assert!(fixture.device_path("sdcard/dst/a.txt").exists());
+}
+
+#[test]
+fn a_new_file_beats_an_old_file() {
+    let fixture = Fixture::new();
+    fixture.put_local_config("adbsync.toml", &good_bin());
+    fixture.put_user_config("adbsync_config.toml", BAD_BIN);
+
+    fixture.push_with(fixture.bare_command()).code(1);
+}
+
+#[test]
+fn the_old_user_file_name_is_a_deprecated_fallback_too() {
+    let fixture = Fixture::new();
+    fixture.put_user_config("config.toml", &good_bin());
+
+    fixture
+        .push_with(fixture.bare_command())
+        .success()
+        .stderr(predicate::str::contains("deprecated"))
+        .stderr(predicate::str::contains("adbsync_config.toml"));
+}
+
+#[test]
+fn config_init_writes_a_default_file_that_the_program_accepts() {
+    // REQ-CFG-3
+    let fixture = Fixture::new();
+    let written = fixture
+        .config_home()
+        .join("adb-sync-rs")
+        .join("adbsync_config.toml");
+
+    fixture
+        .bare_command()
+        .args(["config", "init"])
+        .assert()
+        .success();
+    let contents = read(&written);
+    assert!(contents.contains("[adb]"), "{contents}");
+
+    // The generated file is valid: a run that reads it still works.
+    fixture
+        .push_with({
+            let mut command = fixture.bare_command();
+            command.args(["--adb-bin", FAKE_ADB]);
+            command
+        })
+        .success();
+
+    // A second run refuses to overwrite, and --force replaces the file.
+    fs::write(&written, "# mine\n").unwrap();
+    fixture
+        .bare_command()
+        .args(["config", "init"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("--force"));
+    assert_eq!(read(&written), "# mine\n");
+    fixture
+        .bare_command()
+        .args(["config", "init", "--force"])
+        .assert()
+        .success();
+    assert!(read(&written).contains("[adb]"));
+}
+
+#[test]
+fn config_init_can_print_or_write_to_a_chosen_path() {
+    let fixture = Fixture::new();
+
+    fixture
+        .bare_command()
+        .args(["config", "init", "--stdout"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("[adb]"));
+    assert!(!fixture.config_home().exists());
+
+    let chosen = fixture.scratch.path().join("chosen.toml");
+    fixture
+        .bare_command()
+        .args(["config", "init", "--path", chosen.to_str().unwrap()])
+        .assert()
+        .success();
+    assert!(read(&chosen).contains("[adb]"));
 }

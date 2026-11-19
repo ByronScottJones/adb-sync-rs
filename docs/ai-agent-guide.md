@@ -89,7 +89,8 @@ sync::tests::excludes_child_when_destination_directory_is_missing
 ## Where To Change Things
 
 - CLI flags or argument compatibility: `src/cli.rs`.
-- Config-file behavior: `src/config_file.rs`.
+- Config-file behavior: `src/config_file.rs` (layers and paths), `src/config_env.rs`
+  (`ADBSYNC_*`), and `src/config_init.rs` (the default file).
 - Sync decisions: `src/sync.rs`.
 - Tree representation: `src/tree.rs`.
 - ADB command execution, native transport, and fallback behavior:

@@ -98,8 +98,39 @@ can also be set with the `ADBSYNC_LOG` environment variable or `level` under
 
 ## Config File
 
-When `--config` is not supplied, `adbsync` checks `adbsync.toml`,
-`.adbsync.toml`, then `$HOME/.config/adb-sync-rs/config.toml`.
+Create a starting file with every setting commented out:
+
+```sh
+adbsync config init
+```
+
+It writes `adbsync_config.toml` in your user configuration directory
+(`~/.config/adb-sync-rs/` on Linux, `~/Library/Application Support/adb-sync-rs/`
+on macOS, `%APPDATA%\adb-sync-rs\` on Windows; `XDG_CONFIG_HOME` moves it) and
+refuses to replace an existing file unless you add `--force`. Use `--path FILE`
+to write somewhere else, or `--stdout` to print it.
+
+Settings are read from six places, and a later one overrides an earlier one:
+
+1. Built-in defaults.
+2. `adbsync_config.toml` in the system-wide directory (`/etc/adb-sync-rs/`,
+   `/Library/Application Support/adb-sync-rs/`, or `%PROGRAMDATA%\adb-sync-rs\`),
+   then in your user directory.
+3. `adbsync_config_<name>.toml` in those directories, when you set
+   `ADBSYNC_ENV=<name>`, for example `dev` or `prod`.
+4. `adbsync_config_local.toml` in the current directory, for overrides that you
+   do not commit.
+5. `ADBSYNC_*` environment variables: `ADBSYNC_ADB_BACKEND`,
+   `ADBSYNC_ADB_TRANSPORT`, `ADBSYNC_ADB_ADDRESS`, `ADBSYNC_ADB_PRIVATE_KEY`,
+   `ADBSYNC_ADB_USB_VENDOR_ID`, `ADBSYNC_ADB_USB_PRODUCT_ID`,
+   `ADBSYNC_ADB_FALLBACK_EXTERNAL`, `ADBSYNC_ADB_EXTERNAL_BIN`,
+   `ADBSYNC_ADB_ENCODING`, and `ADBSYNC_LOG`.
+6. Command line options.
+
+`--config PATH` reads only that file instead of 2 to 4. `external-flags` and
+`external-options` add up across files instead of replacing each other. A
+mistake in a file is reported with its file, line, and column but never the
+value.
 
 Example:
 
@@ -112,6 +143,15 @@ fallback-external = true
 external-options = [["s", "DEVICE_IP:PORT"]]
 encoding = "UTF-8"
 ```
+
+### Moving from the old file names
+
+Earlier versions read `adbsync.toml` or `.adbsync.toml` in the current
+directory, or `config.toml` in the user directory. They still work for now and
+print a warning that names the new name. Rename `adbsync.toml` and
+`.adbsync.toml` to `adbsync_config_local.toml`, and `config.toml` to
+`adbsync_config.toml`. A new-named file overrides an old one. The old names will
+stop being read in a later release.
 
 ## Examples
 

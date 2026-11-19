@@ -248,3 +248,40 @@ fn requirement_ids_used_elsewhere_are_defined_in_the_specification() {
         }
     }
 }
+
+#[test]
+fn configuration_variables_and_file_names_are_in_the_spec() {
+    use better_adb_sync_rs::config_env::ADB_VARIABLES;
+    use better_adb_sync_rs::config_file::{ENVIRONMENT_SELECTOR, GLOBAL_FILE, LOCAL_FILE};
+
+    let files = section("### 3.3 Configuration file", "### 3.4");
+    let variables = section("### 3.4 Environment variables", "### 3.5");
+    for name in [GLOBAL_FILE, LOCAL_FILE, "adbsync_config_<name>.toml"] {
+        assert!(files.contains(name), "3.3 does not mention {name}");
+    }
+    assert!(
+        variables.contains(ENVIRONMENT_SELECTOR),
+        "3.4 lacks {ENVIRONMENT_SELECTOR}"
+    );
+    for name in ADB_VARIABLES {
+        assert!(variables.contains(name), "3.4 does not list {name}");
+    }
+}
+
+#[test]
+fn the_default_config_file_lists_every_documented_key() {
+    // The keys in 3.3 and the keys in the generated file must agree.
+    let documented = normalized(&section("### 3.3 Configuration file", "Settings come from"));
+    let default = better_adb_sync_rs::config_init::DEFAULT_CONFIG;
+    let key = Regex::new(r"`([a-z]+(?:-[a-z]+)*)`").unwrap();
+    for found in key.captures_iter(&documented) {
+        let name = &found[1];
+        if ["adb", "logging"].contains(&name) {
+            continue;
+        }
+        assert!(
+            default.contains(&format!("#{name} =")),
+            "default_config.toml lacks the documented key {name}"
+        );
+    }
+}
