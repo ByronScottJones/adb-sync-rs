@@ -205,8 +205,11 @@ docs/stamp:
 # ----------------------------------------------------------------------
 # 9. Release & Artifact Packaging
 # ----------------------------------------------------------------------
-## Build the release binary and copy it to the artifact directory
-release/package: build/release guard/env-ARTIFACT_DIR
+## Build the release binary and copy it to the artifact directory. The binary
+## embeds the full SBOM, so ADBSYNC_SBOM=full makes build.rs fail without
+## cargo-cyclonedx instead of falling back to the minimal one.
+release/package: export ADBSYNC_SBOM := full
+release/package: guard/tool-cargo-cyclonedx build/release guard/env-ARTIFACT_DIR
 	mkdir -p -- "$(ARTIFACT_DIR)"
 	cp -- "$(BIN_DIR)/release/$(PROJECT_NAME)" "$(ARTIFACT_DIR)/$(PROJECT_NAME)-$(VERSION)-$(UNAME_S)-$(UNAME_M)"
 	@$(MAKE) --no-print-directory sbom-for-release

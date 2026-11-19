@@ -30,6 +30,10 @@ make libs-version   # libraries the binary depends on
 make sbom           # CycloneDX SBOM (run `make sbom/install` once)
 ```
 
+The binary reports the same information itself: `adbsync --libs-version` lists
+its libraries and `adbsync --sbom` prints its CycloneDX SBOM, with no other tool
+needed.
+
 Push local files to Android:
 
 ```sh

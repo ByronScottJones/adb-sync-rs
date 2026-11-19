@@ -35,6 +35,8 @@ sync behavior unit-testable without a phone.
 - `src/adb/parser.rs`: Android `ls` output parser.
 - `src/error.rs`: user-facing error model.
 - `src/logging.rs`: tracing subscriber setup.
+- `src/self_report.rs`, `build.rs`, `build_support.rs`: the embedded
+  `--libs-version` and `--sbom` text, and the build script that writes it.
 
 ## Data Model
 
@@ -273,6 +275,20 @@ Cleanup:
 rm -rf "$LOCAL_SRC" "$LOCAL_PULL"
 ```
 
+## Libraries and SBOM at Build Time
+
+`build.rs` writes `libs-version.txt` (the same text as `make libs-version`) and
+`bom.json` into `OUT_DIR`, and `src/self_report.rs` embeds them. The SBOM comes
+from `cargo-cyclonedx` when it is installed; otherwise the build prints a
+warning and `build.rs` generates a minimal one. `ADBSYNC_SBOM` picks the
+generator: `auto` (default), `minimal`, or `full` (fails without the tool).
+`make release/package` uses `full`. Cargo does not notice that the tool was
+installed after a build, so run `cargo clean -p better-adb-sync-rs` to refresh.
+The logic you can test without a build is in `build_support.rs`, which `build.rs`
+includes with `#[path]` and `src/lib.rs` includes under `cfg(test)`. Note that
+`cargo-cyclonedx` lists optional dependencies from `Cargo.lock` that are not
+compiled, so its list can be longer than `--libs-version`.
+
 ## Release Checklist
 
 - Run `cargo fmt`.
@@ -281,3 +297,5 @@ rm -rf "$LOCAL_SRC" "$LOCAL_PULL"
 - Run the manual device test against a disposable Android path.
 - Confirm `target/` is ignored.
 - Confirm docs reflect any changed CLI behavior.
+- Package with `make release/package` (it needs `cargo-cyclonedx`), and check
+  that the packaged binary prints a full SBOM with `--sbom`.

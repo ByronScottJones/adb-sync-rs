@@ -1,7 +1,7 @@
 # ENGINEERING: adb-sync-rs
 
 - Status: active development, pre-1.0
-- Last reviewed against the code: 2026-11-19T15:57:34Z
+- Last reviewed against the code: 2026-11-19T16:12:37Z
 - Base branch: `main`
 - Audience: engineers and agents who must understand, rebuild, or extend the
   project without having seen the code.
@@ -79,6 +79,10 @@ Non-goals:
 - REQ-LOG-2: Color MUST be off when `--no-color` is given, `NO_COLOR` is
   non-empty, `TERM` is `dumb`, or standard error is not a terminal, and
   `--no-color` MUST work with every level.
+- REQ-SELF-1: The program MUST report its own dependencies and software bill of
+  materials without any tool at run time: `--libs-version` prints the text
+  `make libs-version` prints, and `--sbom` prints a CycloneDX 1.5 document that
+  lists every library `--libs-version` lists (3.6).
 
 ### Non-functional
 
@@ -130,6 +134,8 @@ configuration file (3.3); it does not need `adb`.
 | `-v`, `--verbose` | Same as `--log-level verbose` | off |
 | `-q`, `--quiet` | Same as `--log-level minimal`; `-qq` is `none` | off |
 | `--no-color` | Disable ANSI color in logs (3.5) | color on a terminal |
+| `--libs-version` | Print the libraries the program was built with, then exit; stands alone (3.6) | |
+| `--sbom` | Print the CycloneDX SBOM, then exit; stands alone (3.6) | |
 | `-V`, `--version`, `-h`, `--help` | Standard clap output | |
 
 `--log-level`, `-v`, and `-q` choose the level, so at most one may be given.
@@ -254,6 +260,44 @@ The level comes from the first of these that is set:
 
 Color is used only when standard error is a terminal, `--no-color` is absent,
 `NO_COLOR` is unset or empty, and `TERM` is not `dumb` (REQ-LOG-2).
+
+### 3.6 Self-reporting
+
+`adbsync --libs-version` prints the dependency list and `adbsync --sbom` prints
+the SBOM, each to standard output, then exit 0. Each stands alone (given with a
+command or with the other, it is a usage error, exit 2) and needs no config,
+device, or `adb`; a broken config file does not matter. A closed pipe
+(`adbsync --sbom | head`) ends quietly with exit 0.
+
+Both texts are written by `build.rs` at build time and embedded with
+`include_str!` (`src/self_report.rs`), so no tool is needed at run time:
+
+- `--libs-version` is the output of `make libs-version`, byte for byte: the
+  libraries of `cargo tree --edges normal`, one `name` padded to 40 columns and
+  `version` per line, sorted, without duplicates. `tests/cli.rs` compares the
+  binary with `scripts/libs-version.sh`.
+- `--sbom` is a CycloneDX 1.5 JSON document. When `cargo-cyclonedx` is installed
+  at build time, `build.rs` runs it with the flags of `scripts/sbom.sh` and
+  embeds the result. When it is not, `build.rs` prints a build warning that it
+  is not installed and that it falls back to a minimal SBOM, then generates that
+  itself from the same dependency list: names, versions, and package URLs, with
+  no licenses, hashes, timestamp, serial number, or dependency graph. The
+  minimal document says so in its metadata property `adbsync:sbom-source` with
+  the value `minimal` (and gives the reason in `adbsync:sbom-note`).
+- The minimal SBOM lists exactly the libraries `--libs-version` lists.
+  `cargo-cyclonedx` can list more: it includes optional dependencies that are in
+  `Cargo.lock` but not compiled (this build's `rcgen` brings `x509-parser` and
+  others), so the full SBOM is a superset of the dependency list.
+- When the text could not be made (for example `cargo tree` failed), the
+  embedded text is empty and the flag prints an error and exits 1.
+
+The build variable `ADBSYNC_SBOM` selects the generator: `auto` (the default,
+and the behavior above), `minimal` (always the minimal SBOM), or `full` (the
+build fails without `cargo-cyclonedx`). Any other value fails the build without
+echoing it. `make release/package` sets `full`, so a shipped binary always
+carries the full SBOM. Cargo does not notice that `cargo-cyclonedx` was
+installed after a build; rebuild with `cargo clean -p better-adb-sync-rs` or
+change `ADBSYNC_SBOM` to get it.
 
 ## 4. Data
 
@@ -410,6 +454,8 @@ The planner does not depend on subprocesses, filesystems, or the network.
 | `src/adb/parser.rs` | Android `ls` output parser |
 | `src/error.rs` | `Error` type and `Result` alias |
 | `src/logging.rs` | `tracing` subscriber setup |
+| `src/self_report.rs` | The embedded `--libs-version` and `--sbom` text (3.6) |
+| `build.rs`, `build_support.rs` | Write that text at build time; `build_support.rs` holds the logic that is unit tested (mode, plan, formatting, the minimal SBOM) |
 | `tests/cli.rs` | Integration tests that run the binary against the fake `adb` |
 | `tests/spec.rs` | Tests that keep this specification true |
 | `tests/docs.rs` | Tests that keep `HANDOFF.md` and `CHANGELOG.md` free of git-derived facts and in step with each other and the spec, and test `scripts/docs-stamp.sh` |
@@ -522,7 +568,8 @@ License: Apache-2.0 (decision DEC-1).
   (`cargo tree --edges normal`), `make sbom` writes `artifacts/sbom/bom.json`
   with `cargo-cyclonedx` pinned by `CARGO_CYCLONEDX_VERSION`, and
   `make changelog/status` prints each changelog entry's merge commit, pull
-  request, and merge time from git.
+  request, and merge time from git. `make release/package` builds with
+  `ADBSYNC_SBOM=full` (3.6) and needs `cargo-cyclonedx`.
   `make docs/check` runs the Markdown lint, `tests/docs.rs`, and
   `tests/spec.rs`, and `ci/lint` calls it; `make docs/stamp` prints the UTC time
   and, with `ARGS=--apply`, writes it into the three document timestamps
@@ -544,6 +591,7 @@ License: Apache-2.0 (decision DEC-1).
 | --- | --- | --- |
 | REQ-PLAN-1..4, REQ-SAFE-1, REQ-EXC-1 | Unit tests in `src/sync.rs` with fake filesystems | Present |
 | REQ-ADB-1, REQ-CFG-1 | Unit tests in `src/cli.rs` and `src/config_file.rs` | Partial |
+| REQ-SELF-1 | Unit tests in `build_support.rs` (run through `src/lib.rs`: mode and plan, library formatting, the minimal SBOM); integration tests in `tests/cli.rs` comparing `--libs-version` with `scripts/libs-version.sh` and `--sbom` with it, and the closed-pipe case; the fallback and release paths were run by hand in a temporary copy (the build has no automated test for a missing `cargo-cyclonedx`) | Partial |
 | REQ-CFG-2, REQ-CFG-3 | Unit tests in `src/config_file.rs`, `src/config_env.rs`, and `src/config_init.rs` (paths per platform, merge rules, layer order, deprecated names, variables, the default file); integration tests in `tests/cli.rs` that run every layer through the binary | Present |
 | Android `ls` parsing | Unit tests in `src/adb/parser.rs` | Present |
 | REQ-SAFE-1..5, REQ-PLAN-2, REQ-PLAN-4, REQ-EXC-1, REQ-ADB-2, exit codes | Integration tests in `tests/cli.rs` with the fake `adb`; removal planner unit tests in `src/sync.rs` | Present |

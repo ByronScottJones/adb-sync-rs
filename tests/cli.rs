@@ -1245,3 +1245,129 @@ fn a_config_file_that_cannot_be_reached_is_an_error_not_a_skip() {
         .code(1)
         .stderr(predicate::str::contains("failed to read config"));
 }
+
+/// The `(name, version)` pairs of the libraries in a `CycloneDX` document, from
+/// the `purl` of each component, without the program itself.
+fn sbom_libraries(document: &str) -> std::collections::BTreeSet<(String, String)> {
+    let purl = regex::Regex::new(r#""purl":\s*"pkg:cargo/([^@"]+)@([^"?#]+)"#).unwrap();
+    purl.captures_iter(document)
+        .map(|found| (found[1].to_owned(), found[2].replace("%2B", "+")))
+        .filter(|(name, _version)| name != "better-adb-sync-rs")
+        .collect()
+}
+
+fn libs_of(text: &str) -> std::collections::BTreeSet<(String, String)> {
+    text.lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            Some((words.next()?.to_owned(), words.next()?.to_owned()))
+        })
+        .collect()
+}
+
+#[test]
+fn libs_version_prints_what_make_libs_version_prints() {
+    // REQ-SELF-1: the binary and `scripts/libs-version.sh` agree, byte for byte.
+    let fixture = Fixture::new();
+    let script = std::process::Command::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/scripts/libs-version.sh"
+    ))
+    .arg("--locked")
+    .output()
+    .unwrap();
+    assert!(script.status.success(), "{script:?}");
+
+    let output = fixture
+        .bare_command()
+        .arg("--libs-version")
+        .output()
+        .unwrap();
+
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&script.stdout)
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn sbom_is_a_cyclonedx_document_that_lists_every_library() {
+    // REQ-SELF-1: whichever generator the build used, the document is
+    // CycloneDX 1.5 and lists every library `--libs-version` lists. The minimal
+    // SBOM lists exactly those; `cargo-cyclonedx` also lists optional
+    // dependencies in `Cargo.lock` that this build does not compile, so its
+    // list can be longer.
+    let fixture = Fixture::new();
+    let libs = fixture
+        .bare_command()
+        .arg("--libs-version")
+        .output()
+        .unwrap();
+    let sbom = fixture.bare_command().arg("--sbom").output().unwrap();
+
+    assert!(sbom.status.success(), "{sbom:?}");
+    let document = String::from_utf8_lossy(&sbom.stdout);
+    assert!(
+        document.contains("\"bomFormat\": \"CycloneDX\""),
+        "{document:.200}"
+    );
+    assert!(document.contains("\"specVersion\": \"1.5\""));
+    let listed = sbom_libraries(&document);
+    let expected = libs_of(&String::from_utf8_lossy(&libs.stdout));
+    assert!(!expected.is_empty());
+    if document.contains("adbsync:sbom-source") {
+        assert_eq!(
+            listed, expected,
+            "the minimal SBOM lists exactly the libraries"
+        );
+    } else {
+        let missing: Vec<_> = expected.difference(&listed).collect();
+        assert!(missing.is_empty(), "the SBOM lacks {missing:?}");
+    }
+}
+
+#[rstest]
+#[case::libs_version("--libs-version")]
+#[case::sbom("--sbom")]
+fn self_reporting_needs_no_config_device_or_adb(#[case] flag: &str) {
+    // A broken config file, a bad variable, and no adb do not matter.
+    let fixture = Fixture::new();
+    fixture.put_user_config("adbsync_config.toml", "[adb]\nno-such-key = 1\n");
+
+    fixture
+        .bare_command()
+        .env("ADBSYNC_ADB_BACKEND", "loud-secret")
+        .arg(flag)
+        .assert()
+        .success()
+        .stdout(predicate::str::is_empty().not());
+}
+
+#[rstest]
+#[case::with_a_command(&["--sbom", "push", "a", "b"])]
+#[case::both(&["--sbom", "--libs-version"])]
+fn self_reporting_flags_stand_alone(#[case] arguments: &[&str]) {
+    cargo_bin_cmd!("adbsync").args(arguments).assert().code(2);
+}
+
+#[rstest]
+#[case::libs_version("--libs-version")]
+#[case::sbom("--sbom")]
+fn a_closed_pipe_ends_quietly_instead_of_panicking(#[case] flag: &str) {
+    // `adbsync --sbom | head -c 1` must not print a panic message.
+    use std::process::Stdio;
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_adbsync"))
+        .arg(flag)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let output = child.wait_with_output().unwrap();
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("panicked"), "{stderr}");
+    assert!(output.status.success(), "{:?}", output.status);
+}

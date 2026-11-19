@@ -157,6 +157,16 @@ different place, so move the renamed `adbsync_config.toml` into it (the warning
 prints the full path to use). A new-named file overrides an old one. The old
 names will stop being read in a later release.
 
+## Libraries and SBOM
+
+`adbsync --libs-version` prints the libraries the program was built with, one
+`name  version` per line, and `adbsync --sbom` prints its CycloneDX software bill
+of materials as JSON. Both work without a device, `adb`, or a config file, and
+you can pipe them (`adbsync --sbom > bom.json`). If the build did not have
+`cargo-cyclonedx`, the SBOM is a minimal one (names and versions only); its
+`adbsync:sbom-source` property says `minimal`. Release builds carry the full
+one.
+
 ## Examples
 
 Push a directory, excluding temporary files:
