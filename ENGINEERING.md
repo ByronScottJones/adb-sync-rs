@@ -1,7 +1,7 @@
 # ENGINEERING: adb-sync-rs
 
 - Status: active development, pre-1.0
-- Last reviewed against the code: 2026-11-19T15:21:35Z
+- Last reviewed against the code: 2026-11-19T15:57:34Z
 - Base branch: `main`
 - Audience: engineers and agents who must understand, rebuild, or extend the
   project without having seen the code.
@@ -178,9 +178,9 @@ every platform:
 | macOS | `~/Library/Application Support/<app>/` | `/Library/Application Support/<app>/` |
 | Windows | `%APPDATA%\<app>\` (else `%LOCALAPPDATA%`) | `%PROGRAMDATA%\<app>\` |
 
-A file that does not exist is skipped. One that exists but cannot be read or
-parsed is an error that names the file, line, and column, never the value
-(section 7). `--config PATH` replaces files 2 to 4 with that one file, which
+A file that does not exist is skipped. One that cannot be reached (for
+example because its directory denies access), read, or parsed is an error; a
+parse error names the file, line, and column, never the value (section 7). `--config PATH` replaces files 2 to 4 with that one file, which
 MUST be readable; environment variables and the command line still apply on
 top of it.
 
@@ -189,13 +189,17 @@ Merge rules: for a scalar the higher source wins. `external-flags` and
 in the global file and another in the local file are both passed.
 
 Deprecated names (DEC-3): the old files `adbsync.toml` and `.adbsync.toml` in the
-working directory, and `config.toml` in the old user directory (`~/.config/adb-sync-rs/`,
-or `$XDG_CONFIG_HOME/adb-sync-rs/`, or `%APPDATA%\adb-sync-rs\`) are still read,
+working directory, and `config.toml` in the old user directory
+(`$XDG_CONFIG_HOME/adb-sync-rs/`, else `~/.config/adb-sync-rs/`; on Windows
+`%APPDATA%\adb-sync-rs\`, else `%USERPROFILE%\adb-sync-rs\`) are still read,
 the first one found only, just above the built-in defaults, so any new-named file
 overrides it. Each use logs a warning that names the file and the new name to
 give it (`adbsync_config_local.toml` for the working-directory names,
-`adbsync_config.toml` for the user one). They will stop being read in a later
-release.
+`adbsync_config.toml` for the user one, as a full path; when no user directory
+can be found the warning says to set `XDG_CONFIG_HOME` or use `--config`). The
+old user directory is not always the new one (on macOS without
+`XDG_CONFIG_HOME`, and on Windows), so the file may have to be moved as well as
+renamed. They will stop being read in a later release.
 
 Default file: `adbsync config init` writes a file with every key commented out,
 showing its default or an example, and the order above, to the user directory
@@ -221,7 +225,9 @@ directory when needed. Uncommenting every key in it gives a valid file
   `false`, `1`, or `0`), `ADBSYNC_ADB_EXTERNAL_BIN`, and `ADBSYNC_ADB_ENCODING`.
   The list keys `external-flags` and `external-options` have no variable. A
   variable that is empty counts as unset; an invalid value is an error that
-  names the variable and never echoes the value.
+  names the variable and never echoes the value. An encoding label (the
+  `encoding` key, `ADBSYNC_ADB_ENCODING`, or `--adb-encoding`) that is not a
+  known label is rejected at startup, before any sync, without echoing it.
 
 `adb` is located in the order: `--adb-bin` or config `external-bin`, then `ADB`,
 then `ANDROID_HOME`, then `PATH`. If none exists the error is

@@ -84,13 +84,14 @@ impl Fixture {
             .env_remove("XDG_CONFIG_HOME")
             .env_remove("ADBSYNC_LOG")
             .env_remove("ADBSYNC_ENV")
-            .env_remove("ADBSYNC_ADB_BACKEND")
-            .env_remove("ADBSYNC_ADB_EXTERNAL_BIN")
             .env_remove("NO_COLOR")
             .env("HOME", self.scratch.path())
             .env("XDG_CONFIG_HOME", self.config_home())
             .env("FAKE_ADB_ROOT", self.device.path())
             .env("FAKE_ADB_LOG", self.log_path());
+        for name in better_adb_sync_rs::config_env::ADB_VARIABLES {
+            command.env_remove(name);
+        }
         command
     }
 
@@ -635,10 +636,8 @@ fn missing_adb_executable_exits_with_an_error() {
     fixture.put_local("src/a.txt", "alpha", BASE);
     let source = format!("{}/", fixture.local_path("src").display());
 
-    cargo_bin_cmd!("adbsync")
-        .current_dir(fixture.local.path())
-        .env("HOME", fixture.scratch.path())
-        .env_remove("XDG_CONFIG_HOME")
+    fixture
+        .bare_command()
         .args([
             "--adb-bin",
             "/nonexistent/adb",
@@ -689,12 +688,8 @@ fn config_file_supplies_the_adb_executable() {
     fs::write(&config, format!("[adb]\nexternal-bin = \"{FAKE_ADB}\"\n")).unwrap();
     let source = format!("{}/", fixture.local_path("src").display());
 
-    cargo_bin_cmd!("adbsync")
-        .current_dir(fixture.local.path())
-        .env("HOME", fixture.scratch.path())
-        .env_remove("XDG_CONFIG_HOME")
-        .env_remove("ADB")
-        .env("FAKE_ADB_ROOT", fixture.device.path())
+    fixture
+        .bare_command()
         .args([
             "--config",
             config.to_str().unwrap(),
@@ -1174,4 +1169,79 @@ fn config_init_can_print_or_write_to_a_chosen_path() {
         .assert()
         .success();
     assert!(read(&chosen).contains("[adb]"));
+}
+
+#[rstest]
+#[case::variable(Some("ADBSYNC_ADB_ENCODING"), None, &[])]
+#[case::file(None, Some("[adb]\nencoding = \"loud-secret\"\n"), &[])]
+#[case::flag(None, None, &["--adb-encoding", "loud-secret"])]
+fn an_unknown_adb_encoding_is_rejected_at_startup_without_echoing_it(
+    #[case] variable: Option<&str>,
+    #[case] file: Option<&str>,
+    #[case] flags: &[&str],
+) {
+    // REQ-CFG-3: no value in an error, whichever source it came from.
+    let fixture = Fixture::new();
+    if let Some(contents) = file {
+        fixture.put_user_config("adbsync_config.toml", contents);
+    }
+    let mut command = fixture.command(flags);
+    if let Some(name) = variable {
+        command.env(name, "loud-secret");
+    }
+
+    let assert = fixture.push_with(command).code(1);
+    assert.stderr(predicate::str::contains("loud-secret").not());
+    assert!(!fixture.device_path("sdcard/dst/a.txt").exists());
+}
+
+#[test]
+fn an_unknown_encoding_in_the_variable_names_the_variable() {
+    let fixture = Fixture::new();
+    let mut command = fixture.command(&[]);
+    command.env("ADBSYNC_ADB_ENCODING", "loud-secret");
+
+    fixture
+        .push_with(command)
+        .code(1)
+        .stderr(predicate::str::contains("ADBSYNC_ADB_ENCODING"));
+}
+
+#[test]
+fn a_known_encoding_label_is_accepted() {
+    let fixture = Fixture::new();
+    let mut command = fixture.command(&[]);
+    command.env("ADBSYNC_ADB_ENCODING", "utf-8");
+
+    fixture.push_with(command).success();
+}
+
+/// Restores a directory's permissions when dropped, so a failed assertion
+/// cannot leave an undeletable directory behind.
+struct Unreadable(PathBuf);
+
+impl Unreadable {
+    fn new(path: PathBuf) -> Self {
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for Unreadable {
+    fn drop(&mut self) {
+        fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+#[test]
+fn a_config_file_that_cannot_be_reached_is_an_error_not_a_skip() {
+    // ENGINEERING.md 3.3: only a missing file is skipped.
+    let fixture = Fixture::new();
+    fixture.put_user_config("adbsync_config.toml", &good_bin());
+    let _guard = Unreadable::new(fixture.config_home().join("adb-sync-rs"));
+
+    fixture
+        .push_with(fixture.bare_command())
+        .code(1)
+        .stderr(predicate::str::contains("failed to read config"));
 }

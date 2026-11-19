@@ -160,8 +160,11 @@ impl Locations {
             ),
         };
         let user_directory = xdg.clone().or(platform_user_directory).map(app);
+        // Earlier versions honored XDG_CONFIG_HOME first on every platform.
         let legacy_user_directory = match platform {
-            Platform::Windows => variable("APPDATA").or_else(|| variable("USERPROFILE")),
+            Platform::Windows => xdg
+                .or_else(|| variable("APPDATA"))
+                .or_else(|| variable("USERPROFILE")),
             _ => xdg.or_else(|| home.map(|home| home.join(".config"))),
         }
         .map(app);
@@ -257,18 +260,21 @@ pub fn load_layered(locations: &Locations, environment: Option<&str>) -> Result<
     let mut config = FileConfig::default();
     let mut warnings = Vec::new();
 
-    if let Some((path, replacement)) = legacy_file(locations) {
+    if let Some((path, replacement)) = legacy_file(locations)? {
         config = config.merged_with(read_config_file(&path)?);
+        let advice = replacement.map_or_else(
+            || "no user configuration directory could be found, so set XDG_CONFIG_HOME or use --config".to_owned(),
+            |new| format!("rename it to {}", new.display()),
+        );
         warnings.push(format!(
-            "config file {} uses a deprecated name and will stop being read in a later release; rename it to {}",
+            "config file {} uses a deprecated name and will stop being read in a later release; {advice}",
             path.display(),
-            replacement.display()
         ));
     }
 
     let directories = [&locations.system_directory, &locations.user_directory];
     let mut layer = |path: PathBuf| -> Result<()> {
-        if path.is_file() {
+        if is_file(&path)? {
             config = std::mem::take(&mut config).merged_with(read_config_file(&path)?);
         }
         Ok(())
@@ -286,22 +292,51 @@ pub fn load_layered(locations: &Locations, environment: Option<&str>) -> Result<
     Ok(LoadedConfig { config, warnings })
 }
 
-/// The first old-named file that exists, with the name to give it instead.
-fn legacy_file(locations: &Locations) -> Option<(PathBuf, PathBuf)> {
+/// Whether `path` is an existing file. Only a missing path is `false`: a path
+/// that cannot be examined (an unreachable parent directory, say) is an error,
+/// so an unreadable file is never skipped silently.
+fn is_file(path: &Path) -> Result<bool> {
+    match std::fs::metadata(path) {
+        Ok(metadata) => Ok(metadata.is_file()),
+        Err(source)
+            if matches!(
+                source.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(source) => Err(Error::ConfigRead {
+            path: path.to_owned(),
+            source,
+        }),
+    }
+}
+
+/// The first old-named file that exists, with the name to give it instead, if
+/// there is a user configuration directory to give it in.
+fn legacy_file(locations: &Locations) -> Result<Option<(PathBuf, Option<PathBuf>)>> {
     let working = LEGACY_WORKING_DIRECTORY_FILES.iter().map(|name| {
         (
             locations.working_directory.join(name),
-            locations.working_directory.join(LOCAL_FILE),
+            Some(locations.working_directory.join(LOCAL_FILE)),
         )
     });
-    let user = locations
-        .legacy_user_directory
-        .iter()
-        .zip(locations.user_directory.iter())
-        .map(|(old, new)| (old.join(LEGACY_USER_FILE), new.join(GLOBAL_FILE)));
-    working
-        .chain(user)
-        .find(|(path, _replacement)| path.is_file())
+    let user = locations.legacy_user_directory.iter().map(|old| {
+        (
+            old.join(LEGACY_USER_FILE),
+            locations
+                .user_directory
+                .as_ref()
+                .map(|new| new.join(GLOBAL_FILE)),
+        )
+    });
+    for (path, replacement) in working.chain(user) {
+        if is_file(&path)? {
+            return Ok(Some((path, replacement)));
+        }
+    }
+    Ok(None)
 }
 
 fn read_config_file(path: &Path) -> Result<FileConfig> {
@@ -624,5 +659,99 @@ mod tests {
             assert!(!message.contains(bad), "{message}");
         }
         assert_eq!(selected_environment(&lookup(&[])).unwrap(), None);
+    }
+
+    #[test]
+    fn windows_legacy_discovery_still_honors_xdg_config_home() {
+        let paths = locations(
+            Platform::Windows,
+            &[("XDG_CONFIG_HOME", "C:/xdg"), ("APPDATA", "C:/Roaming")],
+        );
+        assert_eq!(
+            paths.legacy_user_directory,
+            Some(PathBuf::from("C:/xdg/adb-sync-rs"))
+        );
+        // The new user directory also follows XDG_CONFIG_HOME.
+        assert_eq!(
+            paths.user_directory,
+            Some(PathBuf::from("C:/xdg/adb-sync-rs"))
+        );
+    }
+
+    #[test]
+    fn windows_userprofile_alone_still_finds_the_legacy_directory() {
+        let paths = locations(Platform::Windows, &[("USERPROFILE", "C:/Users/u")]);
+        assert_eq!(paths.user_directory, None);
+        assert_eq!(
+            paths.legacy_user_directory,
+            Some(PathBuf::from("C:/Users/u/adb-sync-rs"))
+        );
+    }
+
+    #[test]
+    fn an_old_user_file_is_read_even_when_there_is_no_new_user_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let places = Locations {
+            system_directory: None,
+            user_directory: None,
+            working_directory: root.path().join("work"),
+            legacy_user_directory: Some(root.path().join("legacy")),
+        };
+        write(
+            &root.path().join("legacy"),
+            "config.toml",
+            "[adb]\naddress = \"old\"\n",
+        );
+
+        let loaded = load_layered(&places, None).unwrap();
+
+        assert_eq!(loaded.config.adb.address.as_deref(), Some("old"));
+        assert_eq!(loaded.warnings.len(), 1);
+        assert!(
+            loaded.warnings[0].contains("XDG_CONFIG_HOME"),
+            "{:?}",
+            loaded.warnings
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_behind_an_unreachable_directory_is_an_error_not_a_skip() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let places = layered_locations(root.path());
+        write(
+            &root.path().join("user"),
+            "adbsync_config.toml",
+            "[adb]\naddress = \"x\"\n",
+        );
+        let directory = root.path().join("user");
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        let result = load_layered(&places, None);
+
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("failed to read config"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_old_file_behind_an_unreachable_directory_is_an_error_not_a_skip() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let places = layered_locations(root.path());
+        write(
+            &root.path().join("legacy"),
+            "config.toml",
+            "[adb]\naddress = \"x\"\n",
+        );
+        let directory = root.path().join("legacy");
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        let result = load_layered(&places, None);
+
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(result.is_err());
     }
 }

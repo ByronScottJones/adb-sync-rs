@@ -150,8 +150,12 @@ Earlier versions read `adbsync.toml` or `.adbsync.toml` in the current
 directory, or `config.toml` in the user directory. They still work for now and
 print a warning that names the new name. Rename `adbsync.toml` and
 `.adbsync.toml` to `adbsync_config_local.toml`, and `config.toml` to
-`adbsync_config.toml`. A new-named file overrides an old one. The old names will
-stop being read in a later release.
+`adbsync_config.toml`. Renaming is not always enough for the user file: earlier
+versions kept `config.toml` in `~/.config/adb-sync-rs/` on every system, but on
+macOS (without `XDG_CONFIG_HOME`) and on Windows the user directory is now a
+different place, so move the renamed `adbsync_config.toml` into it (the warning
+prints the full path to use). A new-named file overrides an old one. The old
+names will stop being read in a later release.
 
 ## Examples
 

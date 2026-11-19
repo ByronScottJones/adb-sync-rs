@@ -6,12 +6,12 @@ the specification is [`ENGINEERING.md`](ENGINEERING.md).
 
 ## 1. Status
 
-- Last updated: 2026-11-19T15:21:35Z
+- Last updated: 2026-11-19T15:57:34Z
 - In flight: the branch `feat/config-layout` (the configuration half of the
   former item H-5: six-level precedence, `adbsync_config*.toml` names, platform
   paths, `ADBSYNC_*` variables, deprecated old names, and `adbsync config
   init`). Its work is complete and verified. The self-reporting half is now H-10.
-- Results last verified 2026-11-19T15:21:35Z:
+- Results last verified 2026-11-19T15:57:34Z:
   - `cargo fmt --all -- --check`: passes.
   - `cargo clippy --workspace --all-targets --all-features -- -D warnings`:
     passes.

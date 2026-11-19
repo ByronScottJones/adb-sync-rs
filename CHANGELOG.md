@@ -14,7 +14,7 @@ and merger). Git aliases: "Byron Scott Jones @ Elsevier" and the
 ## feat/config-layout: layered configuration and `adbsync config init`
 
 - Branch: `feat/config-layout`, base `main`
-- Entry written: 2026-11-19T15:21:11Z
+- Entry written: 2026-11-19T15:57:11Z
 - Worked on by: Byron Scott Jones (owner, reviewer); Claude Sonnet 5.5, via
   Claude Code (author)
 - What it did:
@@ -40,6 +40,14 @@ and merger). Git aliases: "Byron Scott Jones @ Elsevier" and the
     the lint summary line was misdescribed, and it now covers the order of the
     stamps, splitting an item, the leftover traces of a finished item, and the
     shell's pipe status.
+  - Review follow-up: an unknown encoding label (from the variable, the file,
+    or `--adb-encoding`) is rejected at startup without echoing it; a config
+    file that cannot be reached is an error instead of being skipped; the old
+    user file is found on Windows through `XDG_CONFIG_HOME` and `%USERPROFILE%`
+    again, even with no new user directory; the test fixture clears every
+    `ADBSYNC_ADB_*` variable and the tests that bypassed it now use it; and the
+    migration guide says to move the renamed user file on macOS and Windows.
+    Each code fix has a regression test that failed before it.
   - Split old H-5: this branch finished the configuration half; the
     self-reporting half is the new item H-10, with the owner's decision on
     embedding recorded in it.

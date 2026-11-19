@@ -6,7 +6,7 @@
 //! A variable that is empty counts as unset. An invalid value is an error that
 //! names the variable and never echoes the value.
 
-use crate::adb::{AdbBackendKind, AdbTransportKind};
+use crate::adb::{AdbBackendKind, AdbTransportKind, is_known_encoding};
 use crate::cli::parse_u16_maybe_hex;
 use crate::config_file::FileConfig;
 use crate::error::{Error, Result};
@@ -71,7 +71,21 @@ pub fn from_environment(get: &dyn Fn(&str) -> Option<OsString>) -> Result<FileCo
         })
         .transpose()?;
     adb.external_bin = value("ADBSYNC_ADB_EXTERNAL_BIN").map(PathBuf::from);
-    adb.encoding = text("ADBSYNC_ADB_ENCODING", "an encoding name")?;
+    adb.encoding = text(
+        "ADBSYNC_ADB_ENCODING",
+        "a known encoding label such as UTF-8",
+    )?
+    .map(|label| {
+        if is_known_encoding(&label) {
+            Ok(label)
+        } else {
+            Err(invalid(
+                "ADBSYNC_ADB_ENCODING",
+                "a known encoding label such as UTF-8",
+            ))
+        }
+    })
+    .transpose()?;
     Ok(config)
 }
 
@@ -143,6 +157,7 @@ mod tests {
             ("ADBSYNC_ADB_USB_VENDOR_ID", "loud-secret"),
             ("ADBSYNC_ADB_USB_VENDOR_ID", "70000"),
             ("ADBSYNC_ADB_FALLBACK_EXTERNAL", "loud-secret"),
+            ("ADBSYNC_ADB_ENCODING", "loud-secret"),
         ] {
             let message = from_environment(&environment(&[(name, value)]))
                 .unwrap_err()

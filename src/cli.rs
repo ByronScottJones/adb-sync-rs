@@ -1,4 +1,6 @@
-use crate::adb::{AdbBackendKind, AdbRuntimeConfig, AdbTransportKind, find_adb_executable};
+use crate::adb::{
+    AdbBackendKind, AdbRuntimeConfig, AdbTransportKind, find_adb_executable, is_known_encoding,
+};
 use crate::config_file::{Locations, load_config};
 use crate::config_init::default_destination;
 use crate::error::{Error, Result};
@@ -296,6 +298,18 @@ impl Cli {
                 None
             };
 
+        let external_encoding = self
+            .adb_encoding
+            .or(adb_file.encoding)
+            .unwrap_or_else(|| "UTF-8".to_owned());
+        if !is_known_encoding(&external_encoding) {
+            // Whichever source gave it, the value is not echoed.
+            return Err(Error::AdbConfig(
+                "the adb output encoding is not a known encoding label; use a label such as UTF-8"
+                    .to_owned(),
+            ));
+        }
+
         let adb = AdbRuntimeConfig {
             backend: adb_backend,
             transport: adb_transport,
@@ -305,10 +319,7 @@ impl Cli {
             usb_product_id,
             fallback_external,
             external_arguments,
-            external_encoding: self
-                .adb_encoding
-                .or(adb_file.encoding)
-                .unwrap_or_else(|| "UTF-8".to_owned()),
+            external_encoding,
         };
 
         let direction = match self.direction {
