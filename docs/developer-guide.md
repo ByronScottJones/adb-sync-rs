@@ -35,6 +35,8 @@ sync behavior unit-testable without a phone.
 - `src/adb/parser.rs`: Android `ls` output parser.
 - `src/error.rs`: user-facing error model.
 - `src/logging.rs`: tracing subscriber setup.
+- `src/progress.rs`: `SyncEvent` and `SyncObserver`; `sync::run_with_observer`
+  reports each step for a front end such as the planned TUI.
 - `src/self_report.rs`, `build.rs`, `build_support.rs`: the embedded
   `--libs-version` and `--sbom` text, and the build script that writes it.
 

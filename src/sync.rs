@@ -4,6 +4,7 @@ use crate::error::{Error, Result};
 use crate::fs::android::AndroidFileSystem;
 use crate::fs::local::LocalFileSystem;
 use crate::fs::{FileKind, FileSystem};
+use crate::progress::{NoObserver, SyncEvent, SyncObserver, count_files};
 use crate::tree::{Metadata, TreeNode, log_tree};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -24,6 +25,15 @@ pub struct Diff {
 /// Returns an error when the device cannot be reached, a tree cannot be read,
 /// a type overwrite is refused, or a delete or copy step fails.
 pub fn run(config: &Config) -> Result<()> {
+    run_with_observer(config, &NoObserver)
+}
+
+/// Runs the sync described by `config`, reporting each step to `observer`.
+///
+/// # Errors
+///
+/// As [`run`]; a failing step is also reported as [`SyncEvent::Failed`].
+pub fn run_with_observer(config: &Config, observer: &dyn SyncObserver) -> Result<()> {
     let adb = build_adb_backend(&config.adb)?;
     adb.test_connection()?;
 
@@ -103,11 +113,17 @@ pub fn run(config: &Config) -> Result<()> {
         });
 
     tracing::info!("SYNCING");
+    observer.event(&SyncEvent::Planned {
+        copy_files: diff.copy.as_ref().map_or(0, count_files),
+        removals: removals.len(),
+        dry_run: config.dry_run,
+    });
     let endpoints = Endpoints {
         fs_source,
         fs_destination,
         path_source: &path_source,
         path_destination: &path_destination,
+        observer,
     };
     apply_diff(config, &endpoints, &diff, &removals)
 }
@@ -119,6 +135,7 @@ struct Endpoints<'a> {
     fs_destination: &'a dyn FileSystem,
     path_source: &'a str,
     path_destination: &'a str,
+    observer: &'a dyn SyncObserver,
 }
 
 fn log_diff(diff: &Diff, path_source: &str, path_destination: &str) {
@@ -156,9 +173,10 @@ fn apply_diff(
         fs_destination,
         path_source,
         path_destination,
+        observer,
     } = *endpoints;
 
-    execute_removals(fs_destination, removals, config.dry_run)?;
+    execute_removals(fs_destination, removals, config.dry_run, observer)?;
 
     if let Some(tree) = &diff.copy {
         let relative = if matches!(tree, TreeNode::File(_)) {
@@ -173,6 +191,7 @@ fn apply_diff(
                 fs_destination,
                 path_source,
                 path_destination,
+                observer,
             },
             &relative,
             tree,
@@ -647,21 +666,38 @@ fn fix_destination_path(
 }
 
 /// Performs the planned removals, or only logs them when `dry_run` is set.
-fn execute_removals(fs: &dyn FileSystem, removals: &[Removal], dry_run: bool) -> Result<()> {
+fn execute_removals(
+    fs: &dyn FileSystem,
+    removals: &[Removal],
+    dry_run: bool,
+    observer: &dyn SyncObserver,
+) -> Result<()> {
     for removal in removals {
         let path = match removal {
             Removal::File(path) | Removal::Directory(path) => path,
         };
         tracing::info!("Removing {path}");
-        if dry_run {
-            continue;
+        observer.event(&SyncEvent::RemoveStarted { path: path.clone() });
+        if !dry_run {
+            let removed = match removal {
+                Removal::File(path) => fs.unlink(path),
+                Removal::Directory(path) => fs.remove_dir_all(path),
+            };
+            report_failure(observer, path, removed)?;
         }
-        match removal {
-            Removal::File(path) => fs.unlink(path)?,
-            Removal::Directory(path) => fs.remove_dir_all(path)?,
-        }
+        observer.event(&SyncEvent::RemoveFinished { path: path.clone() });
     }
     Ok(())
+}
+
+/// Passes `result` on, reporting a failure to `observer` first.
+fn report_failure<T>(observer: &dyn SyncObserver, path: &str, result: Result<T>) -> Result<T> {
+    result.inspect_err(|error| {
+        observer.event(&SyncEvent::Failed {
+            path: path.to_owned(),
+            message: error.to_string(),
+        });
+    })
 }
 
 fn copy_tree(
@@ -675,24 +711,31 @@ fn copy_tree(
         fs_destination,
         path_source,
         path_destination,
+        observer,
     } = *endpoints;
     match tree {
         TreeNode::File(metadata) => {
             tracing::info!("{relative_path}");
+            observer.event(&SyncEvent::CopyStarted {
+                path: relative_path.to_owned(),
+            });
             if !config.dry_run {
-                fs_destination.push_file_here(
-                    path_source,
-                    path_destination,
-                    config.show_progress,
-                )?;
-                fs_destination.set_times(path_destination, *metadata)?;
+                let copied = fs_destination
+                    .push_file_here(path_source, path_destination, config.show_progress)
+                    .and_then(|()| fs_destination.set_times(path_destination, *metadata));
+                report_failure(observer, relative_path, copied)?;
             }
+            observer.event(&SyncEvent::CopyFinished {
+                path: relative_path.to_owned(),
+            });
         }
         TreeNode::Directory { metadata, children } => {
             tracing::info!("{}{}", relative_path, fs_destination.sep());
             if !config.dry_run {
-                fs_destination.make_dirs(path_destination)?;
-                fs_destination.set_times(path_destination, *metadata)?;
+                let made = fs_destination
+                    .make_dirs(path_destination)
+                    .and_then(|()| fs_destination.set_times(path_destination, *metadata));
+                report_failure(observer, relative_path, made)?;
             }
             for (name, child) in children {
                 copy_tree(

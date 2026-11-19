@@ -6,12 +6,11 @@ the specification is [`ENGINEERING.md`](ENGINEERING.md).
 
 ## 1. Status
 
-- Last updated: 2026-11-19T16:12:37Z
-- In flight: the branch `feat/self-reporting` (the self-reporting half of the
-  former item H-5: `--libs-version` and `--sbom` embedded at build time by
-  `build.rs`, with a minimal SBOM fallback). Its work is complete and verified.
-  It also adds H-11.
-- Results last verified 2026-11-19T16:12:37Z:
+- Last updated: 2026-11-19T22:51:17Z
+- In flight: the branch `feat/tui` (the progress hook of the former item H-7:
+  `sync::run_with_observer` and `SyncEvent`). Its work is complete and
+  verified. The terminal UI itself is now H-12.
+- Results last verified 2026-11-19T22:51:17Z:
   - `cargo fmt --all -- --check`: passes.
   - `cargo clippy --workspace --all-targets --all-features -- -D warnings`:
     passes.
@@ -29,7 +28,7 @@ the specification is [`ENGINEERING.md`](ENGINEERING.md).
 
 1. Check whether the pull request for the branch in section 1 has merged. If it
    has not, ask the owner before starting new work on top of it.
-2. Start H-7 from an up-to-date `main`. Create the branch with
+2. Start H-11 or H-12 from an up-to-date `main`. Create the branch with
    `git switch -c <name> origin/main`, then check `git branch --show-current`.
    In the sandbox the switch can half-fail (it cannot write `.git/config`): the
    branch is created but `HEAD` stays on the old branch, and a later commit
@@ -56,7 +55,7 @@ At the end of a branch, update the documents with the `handoff` skill steps in
 `docs/handoff-skill.md`, and finish with `make docs/stamp ARGS=--apply` and
 `make docs/check`.
 
-Order of the remaining work: H-7, then H-11 (independent of each other). Each is its own branch and pull
+Order of the remaining work: H-11, then H-12 (independent of each other). Each is its own branch and pull
 request. The owner merges each before the next dependent one starts. When
 branches are stacked, merge them in order from the base up (the owner has asked
 for this to be stated plainly).
@@ -71,7 +70,7 @@ Owner of every item: Byron Scott Jones, with an AI agent assisting.
 
 | ID | Item | Reason | Acceptance criteria | Blocked by |
 | --- | --- | --- | --- | --- |
-| H-7 | Terminal UI (`ratatui` with `crossterm`) | DEC-5 | Full-window TUI that picks local and Android files and folders, shows the planned `Diff` before running, and monitors transfers (per-file state, bytes, errors, cancel); built on the existing planner and `AdbBackend`; follows `agents/tui.md` (help options, manpage, HTML help, resize handling, keyboard map, `NO_COLOR`, terminal restore on exit and signals, non-interactive fallback); theme colors from config; tests drive it with a fake backend; spec section added | needs an `AdbBackend` transfer-progress hook, since the native backend reports none |
+| H-12 | Terminal UI (`ratatui` with `crossterm`) | DEC-5 | Full-window TUI that picks local and Android files and folders, shows the planned `Diff` before running, and monitors transfers from `sync::run_with_observer` events (per-file state and errors; cancel needs a hook added with it; byte counts need one too); built on the existing planner and `AdbBackend`; follows `agents/tui.md` (help options, manpage, HTML help, resize handling, keyboard map, `NO_COLOR`, terminal restore on exit and signals, non-interactive fallback); theme colors from config; tests drive it with a fake backend; spec section added | none (the progress hook is done) |
 | H-11 | Structured handoff items and a tool for the mechanical operations | The handoff skill runs (about 65,000 and 72,000 subagent tokens) found mostly mechanical failures: stamp order, retargeting after a split, finding every trace of a finished item (`docs/handoff-skill-issues.md`) | Items live as TOML data (ID, title, reason, acceptance criteria, blocked by); the outstanding-work table of `HANDOFF.md` is generated between marker comments and a test regenerates it and compares; a tool adds, removes, and splits items (with the retargeting), finds the traces of an item, and writes a changelog entry from the template; before building, measure the tokens of one branch's handoff done by hand, with the skill, and with the tool (none of the three is measured yet); the owner decides whether the tool lives in this project or under `~/.agents` | |
 
 ## 5. Decisions needed
@@ -84,7 +83,8 @@ Owner of every item: Byron Scott Jones, with an AI agent assisting.
   accepts that scripts reading stdout must change.
 - TUI transfer progress on the native backend: add a chunked-copy wrapper in
   the adapter, or accept per-file progress only. Recommendation: per-file
-  progress first, byte progress for the external backend.
+  progress first, byte progress for the external backend. Per-file progress
+  is done (`ENGINEERING.md` 3.7); byte progress and cancel remain for H-12.
 
 ## 6. Known issues, risks, and unverified areas
 

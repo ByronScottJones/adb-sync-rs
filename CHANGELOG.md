@@ -11,6 +11,39 @@ and merger). Git aliases: "Byron Scott Jones @ Elsevier" and the
 
 ---
 
+## feat/tui: progress events for the sync (the hook of the former H-7)
+
+- Branch: `feat/tui`, base `main`
+- Entry written: 2026-11-19T22:51:30Z
+- Worked on by: Byron Scott Jones (owner, reviewer); Claude Sonnet 5.5, via
+  Claude Code (author)
+- What it did:
+  - Split H-7 in two, on the owner's choice: this branch adds the progress hook
+    the terminal UI needs, and the UI itself is the new item H-12.
+  - Added `src/progress.rs` (`SyncEvent`, `SyncObserver`, `NoObserver`) and
+    `sync::run_with_observer`; `sync::run` is unchanged for callers and uses
+    `NoObserver`. The sync reports the plan, each removal, each file copy, and
+    the first failure, in order; a dry run reports every step and changes
+    nothing. Observers are `Sync` so a worker thread can run the sync while
+    another draws.
+  - Events carry no byte counts, since `AdbBackend` reports none; byte progress
+    and cancel stay with H-12.
+- Spec and docs: `ENGINEERING.md` REQ-PROG-1, section 3.7, the file table, the
+  verification plan, and DEC-5 (now naming H-12); the developer and AI agent
+  guides. `HANDOFF.md`: H-7 removed, H-12 added.
+- Verification: `cargo fmt --all -- --check`, `cargo clippy --workspace
+  --all-targets --all-features -- -D warnings`, `cargo test --workspace
+  --all-targets --all-features`, the doc tests, and `cargo deny check` pass (two
+  accepted advisories). `tests/progress.rs` (new) runs the library against the
+  fake `adb`: plan and per-file order, dry run, deletions, and a failing copy
+  that stops the sync.
+- Not exercised: native backend and real devices; CI on GitHub; Windows (the
+  tests are `cfg(unix)`); any UI, since none exists yet.
+- Notes: the tests set `FAKE_ADB_ROOT` in the process environment under a lock,
+  because the library reads the environment, not a per-test setting.
+
+---
+
 ## feat/self-reporting: `--libs-version` and `--sbom` embedded at build time
 
 - Branch: `feat/self-reporting`, base `main`
