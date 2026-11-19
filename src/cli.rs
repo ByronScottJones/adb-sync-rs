@@ -135,6 +135,18 @@ impl LoggingArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum DirectionArgs {
+    #[command(
+        name = "libs-version",
+        long_flag = "libs-version",
+        about = "Print the libraries this program was built with, then exit"
+    )]
+    LibsVersion,
+    #[command(
+        name = "sbom",
+        long_flag = "sbom",
+        about = "Print the CycloneDX software bill of materials, then exit"
+    )]
+    Sbom,
     #[command(about = "Work with the configuration file")]
     Config {
         #[command(subcommand)]
@@ -188,6 +200,10 @@ pub enum Action {
         destination: InitDestination,
         force: bool,
     },
+    /// Print the libraries the program was built with, then exit.
+    LibsVersion,
+    /// Print the software bill of materials, then exit.
+    Sbom,
 }
 
 /// Where `config init` puts the default file.
@@ -234,6 +250,11 @@ impl Cli {
     /// exclude file cannot be read, when USB ids are not given as a pair, or
     /// when `adb` cannot be found for the external backend.
     pub fn into_action(self) -> Result<Action> {
+        match self.direction {
+            DirectionArgs::LibsVersion => return Ok(Action::LibsVersion),
+            DirectionArgs::Sbom => return Ok(Action::Sbom),
+            _ => {}
+        }
         if let DirectionArgs::Config { action } = self.direction {
             let ConfigAction::Init {
                 stdout,
@@ -325,7 +346,9 @@ impl Cli {
         let direction = match self.direction {
             DirectionArgs::Push { local, android } => Direction::Push { local, android },
             DirectionArgs::Pull { android, local } => Direction::Pull { android, local },
-            DirectionArgs::Config { .. } => unreachable!("handled by into_action"),
+            DirectionArgs::Config { .. } | DirectionArgs::LibsVersion | DirectionArgs::Sbom => {
+                unreachable!("handled by into_action")
+            }
         };
 
         Ok(Config {

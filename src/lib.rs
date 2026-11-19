@@ -6,5 +6,10 @@ pub mod config_init;
 pub mod error;
 pub mod fs;
 pub mod logging;
+pub mod self_report;
 pub mod sync;
 pub mod tree;
+
+#[cfg(test)]
+#[path = "../build_support.rs"]
+mod build_support;

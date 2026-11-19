@@ -11,6 +11,52 @@ and merger). Git aliases: "Byron Scott Jones @ Elsevier" and the
 
 ---
 
+## feat/self-reporting: `--libs-version` and `--sbom` embedded at build time
+
+- Branch: `feat/self-reporting`, base `main`
+- Entry written: 2026-11-19T16:13:00Z
+- Worked on by: Byron Scott Jones (owner, reviewer); Claude Sonnet 5.5, via
+  Claude Code (author)
+- What it did:
+  - Added `adbsync --libs-version` and `adbsync --sbom`, flag-style subcommands
+    that stand alone, need no config, device, or `adb`, and end quietly on a
+    closed pipe (`adbsync config init --stdout` got the same fix).
+  - Added `build.rs`, which writes the dependency list (identical to `make
+    libs-version`) and the SBOM into `OUT_DIR`; `src/self_report.rs` embeds
+    them with `include_str!`. The SBOM comes from `cargo-cyclonedx` when it is
+    installed; otherwise the build prints a warning and generates a minimal
+    CycloneDX 1.5 document (names, versions, package URLs; the property
+    `adbsync:sbom-source` says `minimal`).
+  - Added the build variable `ADBSYNC_SBOM` (`auto`, `minimal`, `full`);
+    `make release/package` sets `full` and requires `cargo-cyclonedx`.
+  - The logic that can be tested without a build is in `build_support.rs`,
+    shared by `build.rs` and the unit tests.
+  - Found that the full SBOM lists 15 optional dependencies of `Cargo.lock`
+    that are not compiled (through `rcgen`), so it is a superset of
+    `--libs-version`; the integration test and the spec say so.
+  - Added H-11 (structured handoff items and a tool) to `HANDOFF.md`.
+- Spec and docs: `ENGINEERING.md` REQ-SELF-1, section 3.6, the options table,
+  the file table, the Makefile paragraph, and the verification plan; `README.md`,
+  the end-user, developer, and AI agent guides. `HANDOFF.md`: H-10 removed, H-11
+  added.
+- Verification: `cargo fmt --all -- --check`, `cargo clippy --workspace
+  --all-targets --all-features -- -D warnings`, `cargo test --workspace
+  --all-targets --all-features`, the doc tests, and `cargo deny check` pass (two
+  accepted advisories). New tests: library formatting, mode and plan, and the
+  minimal SBOM (unit); `--libs-version` equals `scripts/libs-version.sh`; the
+  SBOM lists every library; stand-alone flags; no config needed; closed pipe (the
+  closed-pipe tests failed before the fix). By hand in a temporary copy: the
+  fallback with the tool hidden, `minimal`, `full` without the tool (build
+  fails), an invalid value (fails, not echoed), the tool restored, and `make
+  release/package` (packaged binary carries the full SBOM and 116 libraries).
+- Not exercised: the missing-`cargo-cyclonedx` build has no automated test; Linux
+  and Windows builds; CI on GitHub; `cargo-cyclonedx` versions other than 0.5.10;
+  the token baseline asked for in H-11.
+- Notes: Cargo does not rerun `build.rs` when `cargo-cyclonedx` is installed
+  after a build; the warning and the spec say how to refresh.
+
+---
+
 ## feat/config-layout: layered configuration and `adbsync config init`
 
 - Branch: `feat/config-layout`, base `main`
