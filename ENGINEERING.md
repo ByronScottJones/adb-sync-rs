@@ -1,7 +1,7 @@
 # ENGINEERING: adb-sync-rs
 
 - Status: active development, pre-1.0
-- Last reviewed against the code: 2026-11-19T16:12:37Z
+- Last reviewed against the code: 2026-11-19T23:21:08Z
 - Base branch: `main`
 - Audience: engineers and agents who must understand, rebuild, or extend the
   project without having seen the code.
@@ -83,6 +83,9 @@ Non-goals:
   materials without any tool at run time: `--libs-version` prints the text
   `make libs-version` prints, and `--sbom` prints a CycloneDX 1.5 document that
   lists every library `--libs-version` lists (3.6).
+- REQ-PROG-1: The sync MUST report each step to an observer, in order, so a
+  front end can show progress: the plan, each removal, each file copy, and the
+  first failure (3.7).
 
 ### Non-functional
 
@@ -299,6 +302,27 @@ carries the full SBOM. Cargo does not notice that `cargo-cyclonedx` was
 installed after a build; rebuild with `cargo clean -p better-adb-sync-rs` or
 change `ADBSYNC_SBOM` to get it.
 
+### 3.7 Progress events
+
+`sync::run_with_observer(config, observer)` does what `sync::run` does and
+reports each step to a `progress::SyncObserver` (`src/progress.rs`); `run` uses
+`NoObserver`. Events, in order:
+
+- `Planned { copy_files, removals, dry_run }`, once, after the plan is made and
+  before any step. `copy_files` counts files, not directories.
+- `RemoveStarted` and `RemoveFinished` for each removal, with the destination
+  path.
+- `CopyStarted` and `CopyFinished` for each file, with the path as the log shows
+  it (relative to the sync root, such as `./sub/b.txt`).
+- `Failed { path, message }` when a step fails, after which the sync stops and
+  returns the error, so no later step is reported.
+
+A dry run reports every step but changes nothing (`dry_run` is true in
+`Planned`). Directories are not reported. Events carry no byte counts, because
+`AdbBackend` reports none; per-file progress is what the terminal UI gets first,
+and byte progress for the external backend is a later addition. Observers are
+`Sync`, so a worker thread can run the sync while another draws.
+
 ## 4. Data
 
 - Trees are `TreeNode::File(Metadata)` or
@@ -454,6 +478,7 @@ The planner does not depend on subprocesses, filesystems, or the network.
 | `src/adb/parser.rs` | Android `ls` output parser |
 | `src/error.rs` | `Error` type and `Result` alias |
 | `src/logging.rs` | `tracing` subscriber setup |
+| `src/progress.rs` | `SyncEvent`, `SyncObserver`, and `NoObserver`: the progress events of a sync (3.7) |
 | `src/self_report.rs` | The embedded `--libs-version` and `--sbom` text (3.6) |
 | `build.rs`, `build_support.rs` | Write that text at build time; `build_support.rs` holds the logic that is unit tested (mode, plan, formatting, the minimal SBOM) |
 | `tests/cli.rs` | Integration tests that run the binary against the fake `adb` |
@@ -591,6 +616,7 @@ License: Apache-2.0 (decision DEC-1).
 | --- | --- | --- |
 | REQ-PLAN-1..4, REQ-SAFE-1, REQ-EXC-1 | Unit tests in `src/sync.rs` with fake filesystems | Present |
 | REQ-ADB-1, REQ-CFG-1 | Unit tests in `src/cli.rs` and `src/config_file.rs` | Partial |
+| REQ-PROG-1 | `tests/progress.rs` runs the library against the fake `adb`: plan and per-file order, dry run, deletions, and a failing copy that stops the sync | Met |
 | REQ-SELF-1 | Unit tests in `build_support.rs` (run through `src/lib.rs`: mode and plan, library formatting, the minimal SBOM); integration tests in `tests/cli.rs` comparing `--libs-version` with `scripts/libs-version.sh` and `--sbom` with it, and the closed-pipe case; the fallback and release paths were run by hand in a temporary copy (the build has no automated test for a missing `cargo-cyclonedx`) | Partial |
 | REQ-CFG-2, REQ-CFG-3 | Unit tests in `src/config_file.rs`, `src/config_env.rs`, and `src/config_init.rs` (paths per platform, merge rules, layer order, deprecated names, variables, the default file); integration tests in `tests/cli.rs` that run every layer through the binary | Present |
 | Android `ls` parsing | Unit tests in `src/adb/parser.rs` | Present |
@@ -627,7 +653,7 @@ test, and each unhappy path of the planner is covered.
   short-lived CLI, so `observability.md` for services is applied only to its
   local-logging and privacy rules. Alternative: `tracing-opentelemetry`.
 - DEC-5 (Terminal UI): A TUI for selecting files and folders and monitoring
-  transfers is planned as the last phase (H-7). It will be built on the same
+  transfers is planned as the last phase (H-12). It will be built on the same
   planner and `AdbBackend`, so the CLI and TUI share behavior. Library:
   `ratatui` with `crossterm` (owner decision, 2026-11-17). Alternative:
   `cursive`.

@@ -89,6 +89,7 @@ sync::tests::excludes_child_when_destination_directory_is_missing
 ## Where To Change Things
 
 - CLI flags or argument compatibility: `src/cli.rs`.
+- Progress events (`sync::run_with_observer`): `src/progress.rs`.
 - Self-reporting (`--libs-version`, `--sbom`): `build.rs`, `build_support.rs`,
   and `src/self_report.rs`.
 - Config-file behavior: `src/config_file.rs` (layers and paths), `src/config_env.rs`
