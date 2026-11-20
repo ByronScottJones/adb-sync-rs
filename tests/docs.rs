@@ -278,4 +278,42 @@ fn the_skill_installer_copies_the_skill_and_its_helpers() {
             .join("templates/changelog-entry-template.md")
             .is_file()
     );
+    let tool = skill.join("scripts/handoff.py");
+    assert_ne!(fs::metadata(&tool).unwrap().permissions().mode() & 0o111, 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_handoff_table_is_generated_from_the_items_file() {
+    // `handoff.py check` fails when HANDOFF.md section 4 differs from
+    // docs/handoff-items.toml.
+    let output = std::process::Command::new("python3")
+        .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scripts/handoff.py"))
+        .args(["--root", env!("CARGO_MANIFEST_DIR"), "check"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_handoff_tool_passes_its_own_tests() {
+    let output = std::process::Command::new("python3")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args([
+            "-m",
+            "unittest",
+            "discover",
+            "-s",
+            "scripts",
+            "-p",
+            "test_*.py",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }

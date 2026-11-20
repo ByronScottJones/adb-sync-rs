@@ -1,7 +1,7 @@
 # ENGINEERING: adb-sync-rs
 
 - Status: active development, pre-1.0
-- Last reviewed against the code: 2026-11-19T23:21:08Z
+- Last reviewed against the code: 2026-11-20T00:06:00Z
 - Base branch: `main`
 - Audience: engineers and agents who must understand, rebuild, or extend the
   project without having seen the code.
@@ -323,6 +323,35 @@ A dry run reports every step but changes nothing (`dry_run` is true in
 and byte progress for the external backend is a later addition. Observers are
 `Sync`, so a worker thread can run the sync while another draws.
 
+### 3.8 Handoff items and tool
+
+The outstanding-work items are data in `docs/handoff-items.toml` (`id`, `title`,
+`reason`, `acceptance`, `blocked_by`), and the table of `HANDOFF.md` section 4 is
+generated from it between the markers `<!-- handoff-items:begin ... -->` and
+`<!-- handoff-items:end -->`. Everything else in `HANDOFF.md` stays prose. The
+tool `scripts/handoff.py` does the mechanical operations and nothing that needs
+judgment:
+
+- `check` fails when the table differs from the items file (`make docs/check`
+  and `tests/docs.rs` run it); `render` rewrites the table.
+- `add` takes the next ID that no document has used, finished IDs included, so
+  an ID is never reused; `remove` drops an item and removes it from every other
+  item's `blocked_by`; `split` replaces an item by two or more new IDs in the
+  same place, copies the reason and acceptance criteria, and retargets every
+  `blocked_by`. Each prints the changelog wording (`H-N removed; H-M added`).
+- `traces` and the reports of `remove` and `split` list the lines of
+  `HANDOFF.md` (outside the table), `ENGINEERING.md`, and `CHANGELOG.md` that
+  still name an item, which a person or agent then edits (the order line, the
+  decisions, the spec).
+- `changelog-entry` writes a `CHANGELOG.md` entry in the template's field order
+  under the first `---`, with the timestamp from the clock, wrapped at 80
+  columns; it refuses a second entry for the same branch and refuses when the
+  template's fields differ from the ones it writes.
+
+The tool takes the project root as an argument and reads no project-specific
+name, so one installed copy can serve other projects that adopt the same
+documents. It writes no commit id, pull request number, or merge state.
+
 ## 4. Data
 
 - Trees are `TreeNode::File(Metadata)` or
@@ -488,7 +517,9 @@ The planner does not depend on subprocesses, filesystems, or the network.
 | `.github/workflows/ci.yml` | CI, manual by default; calls the `ci/*` Makefile targets |
 | `Makefile` | Task runner (twelve-section layout) |
 | `scripts/libs-version.sh`, `scripts/sbom.sh`, `scripts/checksums.sh`, `scripts/changelog-status.sh`, `scripts/docs-stamp.sh` | Logic behind the Makefile targets of the same names |
-| `scripts/install-handoff-skill.sh` | Installs the `handoff` skill (`docs/handoff-skill.md`) at user level, outside the agent sandbox |
+| `scripts/install-handoff-skill.sh` | Installs the `handoff` skill (`docs/handoff-skill.md`) and the tool below at user level, outside the agent sandbox |
+| `scripts/handoff.py`, `scripts/test_handoff.py` | The handoff tool (Python 3.11, standard library only) and its tests; the source is kept here because the agent sandbox cannot write `~/.agents`, and the installer puts the copy there |
+| `docs/handoff-items.toml` | The outstanding-work items; `HANDOFF.md` section 4 is generated from it |
 | `scripts/githooks/pre-commit` | Pre-commit hook: fmt, clippy, deny, tests |
 
 Key types: `Cli` and `Config` (options), `AdbRuntimeConfig` (backend options),
@@ -595,8 +626,9 @@ License: Apache-2.0 (decision DEC-1).
   `make changelog/status` prints each changelog entry's merge commit, pull
   request, and merge time from git. `make release/package` builds with
   `ADBSYNC_SBOM=full` (3.6) and needs `cargo-cyclonedx`.
-  `make docs/check` runs the Markdown lint, `tests/docs.rs`, and
-  `tests/spec.rs`, and `ci/lint` calls it; `make docs/stamp` prints the UTC time
+  `make docs/check` runs the Markdown lint, `scripts/handoff.py check` (the
+  table in `HANDOFF.md` matches `docs/handoff-items.toml`), the tool's own
+  tests, `tests/docs.rs`, and `tests/spec.rs`, and `ci/lint` calls it; `make docs/stamp` prints the UTC time
   and, with `ARGS=--apply`, writes it into the three document timestamps
   (`scripts/docs-stamp.sh`).
 - CI: `.github/workflows/ci.yml` runs `make ci/deps`, `ci/lint`, `ci/test`, and
