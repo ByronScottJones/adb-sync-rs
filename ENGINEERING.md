@@ -1,7 +1,7 @@
 # ENGINEERING: adb-sync-rs
 
 - Status: active development, pre-1.0
-- Last reviewed against the code: 2026-11-20T00:06:00Z
+- Last reviewed against the code: 2026-11-20T00:16:21Z
 - Base branch: `main`
 - Audience: engineers and agents who must understand, rebuild, or extend the
   project without having seen the code.

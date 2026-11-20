@@ -33,9 +33,20 @@ from the skill.
 | First, on the branch that added the skill | about 65,000 | 72 seconds | 14 |
 | Second, on the configuration branch | about 72,000 | 78 seconds | 13 |
 
-- No hand-written baseline was measured, so there is no evidence yet that the
-  skill saves tokens. The claim that hand-written document updates are the
-  biggest recurring token cost came from memory, not from a count.
+- A baseline was then measured once by replaying the documents of one finished
+  branch (a small code change with an item split) in three copies, each agent
+  told the verification had passed:
+
+  | Method | Subagent tokens | Tool calls | Time |
+  | --- | --- | --- | --- |
+  | By hand | 82,229 | 13 | 78 seconds |
+  | `handoff` skill | 69,393 | 17 | 68 seconds |
+  | Skill draft plus `scripts/handoff.py` | 78,189 | 14 | 77 seconds |
+
+  One run each, so the differences are within noise: no token saving is shown
+  for the skill or for the tool. The claim that hand-written document updates
+  are the biggest recurring token cost came from memory, not from a count, and
+  is not supported. The cost is mostly reading the documents and writing prose.
 - The debugging cost of the skill itself (writing, fixing, and re-running it) is
   not in those figures.
 - The first run found a real bug in the project: the Markdown lint checked zero
@@ -92,6 +103,27 @@ finished item, and a copy that drifts. A deterministic tool does these without
 spending tokens and without room for error. The skill's value is the judgment:
 deciding what changed, what is unverified, and what to tell the owner.
 
+## Direction: a thinner skill
+
+Given the measurement, the skill is worth its judgment rules, not its
+procedure. Its value so far was not tokens: it found a real lint bug, forces
+the "Not exercised" section and honest verification reporting, and keeps one
+changelog entry per branch. Its cost was real maintenance (written, corrected
+twice, and misdescribed a tool's output once). So:
+
+- Cut `SKILL.md` to the judgment-only checklist: what changed, what is
+  unverified, what the owner must decide, and the constraints below. The
+  mechanical parts belong to `scripts/handoff.py`, `make docs/check`, and
+  `tests/docs.rs`, which enforce them without prose.
+- Put the project procedure (the order of the steps, the "Run first" block, the
+  tool commands) in the project's own `HANDOFF.md` and `AGENTS.md`, so any
+  agent gets it without an installed skill and nothing drifts from the repo.
+- Do not build more tooling (the Rust version, H-13) until a longer branch or
+  repeated runs show a saving. Re-measure on the next real branch: the thin
+  skill against a plain "follow `HANDOFF.md`" prompt.
+- Keep the tool for correctness, not cost: item splits and removals
+  (retargeting, traces, never reusing an ID) are where agents got it wrong.
+
 ## Proposals for the separate session
 
 1. **Make the skill generic.** The skill holds the procedure and the judgment
@@ -118,9 +150,8 @@ deciding what changed, what is unverified, and what to tell the owner.
    report it, so a drifted installed copy is visible. The installer should
    refuse or warn when the installed copy differs from its source in a way the
    source did not make.
-5. **Measure before and after.** Count total tokens for one branch's document
-   update done by hand, with the skill, and with the skill plus the tool, on a
-   real branch, before deciding how much to build.
+5. **Measure before and after.** The first replay is in "Evidence so far".
+   Repeat it on a longer real branch, more than once, before building more.
 
 ## Constraints to keep
 

@@ -40,6 +40,8 @@ and merger). Git aliases: "Byron Scott Jones @ Elsevier" and the
     value holding several bullets was merged into one; fixed with a test.
 - Spec and docs: ENGINEERING.md section 3.8, the file table, and the
   make docs/check paragraph; HANDOFF.md: H-11 removed, H-13 added.
+  `docs/handoff-skill-issues.md` records the measurement and the thinner-skill
+  direction.
 - Verification: scripts/test_handoff.py (22 tests, a temporary project each),
   cargo fmt, clippy, cargo test --workspace --all-targets, doc tests, cargo
   deny, and make docs/check pass (the results are recorded in HANDOFF.md section

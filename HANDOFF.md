@@ -6,11 +6,11 @@ the specification is [`ENGINEERING.md`](ENGINEERING.md).
 
 ## 1. Status
 
-- Last updated: 2026-11-20T00:06:00Z
+- Last updated: 2026-11-20T00:16:21Z
 - In flight: the branch `feat/handoff-items` (the outstanding-work items as
   TOML data, the generated `HANDOFF.md` table, and `scripts/handoff.py`). Its
   work is complete and verified. A Rust version of the tool is now H-13.
-- Results last verified 2026-11-20T00:06:00Z:
+- Results last verified 2026-11-20T00:16:21Z:
   - `cargo fmt --all -- --check`: passes.
   - `cargo clippy --workspace --all-targets --all-features -- -D warnings`:
     passes.
@@ -119,7 +119,11 @@ Owner of every item: Byron Scott Jones, with an AI agent assisting.
   tool's value shown so far is correctness of the item operations (retargeting,
   traces, never reusing an ID), not tokens; the cost is mostly reading the
   documents and writing prose, which no tool removes. Not measured: a longer
-  branch, repeated runs, and the debugging cost of building the tool.
+  branch, repeated runs, and the debugging cost of building the tool. The
+  direction that follows is a thinner skill (judgment checklist only, with the
+  procedure in `HANDOFF.md`), in `docs/handoff-skill-issues.md`; the owner's
+  separate `~/.agents` session carries it out, and H-13 waits on a better
+  measurement.
 - `tests/docs.rs` rejects commit ids, pull request numbers, and a few fixed
   phrases, but not every wording of review or merge state; keep such state out
   by hand.
