@@ -8,6 +8,7 @@
 # Installs, under <skills dir>/handoff/:
 #   SKILL.md                              from docs/handoff-skill.md
 #   scripts/docs-stamp.sh                 from scripts/docs-stamp.sh
+#   scripts/handoff.py                    from scripts/handoff.py
 #   templates/changelog-entry-template.md from docs/changelog-entry-template.md
 #
 # The skills directory is $AGENTS_SKILLS_DIR, or $HOME/.agents/skills. Files it
@@ -18,7 +19,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 skills="${AGENTS_SKILLS_DIR:-$HOME/.agents/skills}"
 target="$skills/handoff"
 
-for source in docs/handoff-skill.md scripts/docs-stamp.sh docs/changelog-entry-template.md; do
+for source in docs/handoff-skill.md scripts/docs-stamp.sh scripts/handoff.py docs/changelog-entry-template.md; do
   [[ -f "$root/$source" ]] || {
     echo "ERROR: missing $root/$source" >&2
     exit 1
@@ -28,6 +29,7 @@ done
 mkdir -p "$target/scripts" "$target/templates"
 install -m 0644 "$root/docs/handoff-skill.md" "$target/SKILL.md"
 install -m 0755 "$root/scripts/docs-stamp.sh" "$target/scripts/docs-stamp.sh"
+install -m 0755 "$root/scripts/handoff.py" "$target/scripts/handoff.py"
 install -m 0644 "$root/docs/changelog-entry-template.md" \
   "$target/templates/changelog-entry-template.md"
 

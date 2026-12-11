@@ -11,6 +11,49 @@ and merger). Git aliases: "Byron Scott Jones @ Elsevier" and the
 
 ---
 
+## feat/handoff-items: outstanding items as data, a generated HANDOFF table, and the handoff tool
+
+- Branch: `feat/handoff-items`, base `main`
+- Entry written: 2026-11-20T00:05:22Z
+- Worked on by: Byron Scott Jones (owner, reviewer); Claude Sonnet 5.5, via
+  Claude Code (author)
+- What it did:
+  - Moved the outstanding-work items into docs/handoff-items.toml; the table in
+    HANDOFF.md section 4 is generated between marker comments, and everything
+    else in HANDOFF.md stays prose.
+  - Added scripts/handoff.py (Python 3.11, standard library only): check,
+    render, add (next unused ID, never reusing a finished one), remove and split
+    (retargeting 'blocked by' and printing the changelog wording), traces (the
+    lines that still name an item), and changelog-entry (template field order,
+    clock timestamp, 80 columns, refuses a second entry for a branch). The
+    installer now installs it under the handoff skill; the owner chose a Python
+    tool kept under the agent tooling, with Rust as a later item.
+  - Wired the table check and the tool's unit tests into make docs/check, and
+    added tests/docs.rs tests for the table and the installer; the handoff skill
+    draft now says when to use the tool.
+  - Measured a token baseline by replaying one finished branch's documents (by
+    hand, with the skill, with the skill draft plus the tool): about 82,000,
+    69,000, and 78,000 subagent tokens in one run each, so no saving is shown;
+    the figures and caveats are in HANDOFF.md section 6.
+  - Dogfooded the tool on this branch: removed H-11 and added H-13 (the Rust
+    version) with it, and wrote this entry with it. The replay found that a
+    value holding several bullets was merged into one; fixed with a test.
+- Spec and docs: ENGINEERING.md section 3.8, the file table, and the
+  make docs/check paragraph; HANDOFF.md: H-11 removed, H-13 added.
+  `docs/handoff-skill-issues.md` records the measurement and the thinner-skill
+  direction.
+- Verification: scripts/test_handoff.py (22 tests, a temporary project each),
+  cargo fmt, clippy, cargo test --workspace --all-targets, doc tests, cargo
+  deny, and make docs/check pass (the results are recorded in HANDOFF.md section
+  1). The replay agents ran cargo test --test docs --test spec in their copies.
+- Not exercised: The installed copy under ~/.agents (the sandbox cannot write
+  there; the installer was run only against a temporary directory); Python
+  versions other than 3.14 (3.11 is the stated minimum, untested here); other
+  projects; Windows; CI on GitHub; a repeat of the token replay or a longer
+  branch.
+
+---
+
 ## feat/tui: progress events for the sync (the hook of the former H-7)
 
 - Branch: `feat/tui`, base `main`

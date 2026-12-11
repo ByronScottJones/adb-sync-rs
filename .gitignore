@@ -2,3 +2,4 @@
 .DS_Store
 /artifacts/
 adbsync_config_local.toml
+__pycache__/

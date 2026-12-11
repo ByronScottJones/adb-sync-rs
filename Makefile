@@ -179,13 +179,15 @@ check: fmt/check lint test
 changelog/status:
 	@scripts/changelog-status.sh
 
-## Check the living documents: Markdown lint, then tests/docs.rs and tests/spec.rs
-docs/check: guard/tool-npx guard/tool-cargo
+## Check the living documents: Markdown lint, the handoff items table and tool tests, then tests/docs.rs and tests/spec.rs
+docs/check: guard/tool-npx guard/tool-cargo guard/tool-python3
 	@output="$$(npx --yes markdownlint-cli2@$(MARKDOWNLINT_VERSION) 2>&1)" && status=0 || status=$$?; \
 		printf '%s\n' "$$output"; \
 		[ "$$status" -eq 0 ] || exit "$$status"; \
 		printf '%s\n' "$$output" | grep -Eq 'Linting: [1-9]' \
 			|| { echo "ERROR: markdownlint checked no files; fix globs in .markdownlint-cli2.jsonc."; exit 1; }
+	python3 scripts/handoff.py check
+	python3 -m unittest discover -s scripts -p 'test_*.py'
 	$(CARGO_RUN) test --workspace --test docs --test spec --all-features $(CARGO_LOCKED) $(CARGO_COLOR)
 
 ## Print the current UTC time; with ARGS=--apply, write it into the three document stamps

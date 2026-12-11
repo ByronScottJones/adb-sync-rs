@@ -7,7 +7,10 @@ description: Finish a branch's documentation. Reads git state, runs the verifica
 
 Use this skill in a project that keeps `HANDOFF.md`, `CHANGELOG.md`, and
 `ENGINEERING.md` in its root and has `scripts/docs-stamp.sh`,
-`docs/changelog-entry-template.md`, and the `make docs/check` target. If any of
+`docs/changelog-entry-template.md`, and the `make docs/check` target. When the
+project also has `docs/handoff-items.toml`, its items are data and this skill's
+`scripts/handoff.py` (also kept in the project's `scripts/`) does the mechanical
+operations; run it with `--root` set to the project. If any of
 these are missing, the project has not adopted the tooling: say so, and offer
 to copy the bundled `scripts/docs-stamp.sh` and
 `templates/changelog-entry-template.md` from this skill's folder instead of
@@ -73,7 +76,13 @@ supplies only the facts; the scripts and the template supply the rest.
    is finished, state the behavior as met and drop the item ID. `make docs/check` finds
    stale item IDs (`tests/docs.rs` compares the spec with the table in
    `HANDOFF.md`); `grep -on 'H-[0-9]*' ENGINEERING.md` shows where they are.
-4. **Update `HANDOFF.md`.**
+4. **Update `HANDOFF.md`.** When the project has `docs/handoff-items.toml`, do
+   the item operations with `handoff.py` (never edit the generated table):
+   `remove ID`, `split ID --into TITLE --into TITLE`, `add --title ... --reason
+   ... --acceptance ...`, then edit the copied text in the items file and run
+   `render`. Each prints the changelog wording and lists the lines that still
+   name the item (the order line, decisions, the spec), which you edit by hand.
+   Without the items file, edit the table by hand as follows.
    - Remove finished items from the outstanding table, along with their scope
      subsection and any decision that is now settled. A finished item also
      leaves traces to remove, which are found by searching for its ID: the
@@ -95,7 +104,10 @@ supplies only the facts; the scripts and the template supply the rest.
      step 2, keeping the standing bullets (the Python and Windows note, the
      `cargo deny` advisories, the `make docs/check` line, the CI note). Do this
      before stamping: step 7 rewrites only the heading line, not the bullets.
-5. **Write or correct the changelog entry.** For a new entry, copy
+5. **Write or correct the changelog entry.** For a new entry in a project with
+   the tool, `handoff.py changelog-entry` writes it in template order with the
+   timestamp from the clock (it refuses a second entry for the branch); pass
+   each field as an option and read the result. Otherwise copy
    `docs/changelog-entry-template.md` to the top of `CHANGELOG.md`, under the
    first `---`, and fill every field. When the branch already has an entry (an
    earlier pass, or hand-written updates), compare it with the real diff from

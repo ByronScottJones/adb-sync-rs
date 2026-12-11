@@ -1,0 +1,16 @@
+# Outstanding work. HANDOFF.md section 4 is generated from this file:
+# edit here, then run `handoff.py render`.
+
+[[item]]
+id = "H-12"
+title = "Terminal UI (`ratatui` with `crossterm`)"
+reason = "DEC-5"
+acceptance = "Full-window TUI that picks local and Android files and folders, shows the planned `Diff` before running, and monitors transfers from `sync::run_with_observer` events (per-file state and errors; cancel needs a hook added with it; byte counts need one too); built on the existing planner and `AdbBackend`; follows `agents/tui.md` (help options, manpage, HTML help, resize handling, keyboard map, `NO_COLOR`, terminal restore on exit and signals, non-interactive fallback); theme colors from config; tests drive it with a fake backend; spec section added"
+blocked_by = ""
+
+[[item]]
+id = "H-13"
+title = "Handoff tool in Rust"
+reason = "The owner wants the handoff tool in Rust eventually; the first version is Python (docs/handoff-skill-issues.md)"
+acceptance = "A Rust implementation of the operations of scripts/handoff.py (check, render, add, remove, split, traces, changelog-entry) with the same behavior and tests; the Python tool is retired; where it lives (this project or the shared tooling under ~/.agents) is the owner's decision when it starts"
+blocked_by = ""
